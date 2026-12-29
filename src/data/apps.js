@@ -5,7 +5,7 @@
  * Fields:
  *   - name: App title
  *   - category: 'Arcade & Physics' | 'Watercolour & Winter' | 'AI & Creative Tools'
- *   - status: 'Published' | 'Prototype' | 'In Progress' | 'Archived'
+ *   - status: 'Published' | 'Prototype' | 'Tool' | 'In Progress' | 'Archived'
  *   - tags: Short array of keyword strings
  *   - description: Short summary shown on spotlight and catalog cards
  *   - link: Live AI Studio link or GitHub repository URL (leave '' until ready)
@@ -37,7 +37,7 @@ export const apps = [
     status: "Prototype",
     tags: ["Watercolour", "Pi 5", "Xbox Controller"],
     description: "A watercolour Christmas winter adventure game with Xbox One controller support for Raspberry Pi 5.",
-    link: "https://github.com/jbradburys-pi",
+    link: "https://aistudio.google.com/apps/09fd0e75-4ccb-45e4-8dcd-6115dffd4bbf?showPreview=true&showAssistant=true",
   },
   {
     name: "Winter Air",
@@ -45,7 +45,7 @@ export const apps = [
     status: "Prototype",
     tags: ["Watercolour", "Voxel Space", "Flight"],
     description: "A serene British watercolor storybook Voxel Space flight game soaring over snowy hills, glowing cottages, and starlit valleys.",
-    link: "https://github.com/jbradburys-pi",
+    link: "https://aistudio.google.com/apps/f94f150f-0a21-4f83-909f-687e4f40c5ed?showPreview=true&showAssistant=true",
   },
   {
     name: "Snowfall Skirmish",
@@ -53,7 +53,7 @@ export const apps = [
     status: "Prototype",
     tags: ["Watercolour", "2D", "Cozy"],
     description: "A cozy watercolor storybook 2D snowball fight game with snow fort cover, trajectory aiming, animated kids, and a playful dog.",
-    link: "https://github.com/jbradburys-pi",
+    link: "https://aistudio.google.com/apps/6de044aa-f759-4be0-805e-43fd2b4ed9ff?showPreview=true&showAssistant=true",
   },
   {
     name: "Winter Drift 2",
@@ -61,7 +61,7 @@ export const apps = [
     status: "Prototype",
     tags: ["Watercolour", "Sandbox", "Diorama"],
     description: "A cozy, ambient lineless watercolor winter diorama sandbox where tiny autonomous figures wander, leave desire paths, and build snowmen, igloos, snowballs, and campfires.",
-    link: "https://github.com/jbradburys-pi",
+    link: "https://aistudio.google.com/apps/b0a31593-672c-4016-8cb5-a73a6cf9d2e4?showPreview=true&showAssistant=true",
   },
   {
     name: "First Frost",
@@ -69,7 +69,7 @@ export const apps = [
     status: "Prototype",
     tags: ["Watercolour", "Tactical", "Snowball"],
     description: "A tactical, atmospheric watercolor snowball skirmish set in a quiet walled estate garden.",
-    link: "https://github.com/jbradburys-pi",
+    link: "https://aistudio.google.com/apps/caed77a6-7a97-4692-a118-f164b142874c?showPreview=true&showAssistant=true",
   },
   {
     name: "Sleigh Run: Frostbite Eve",
@@ -77,7 +77,7 @@ export const apps = [
     status: "Prototype",
     tags: ["Platformer", "Pi 5", "Xbox Controller"],
     description: "A festive Christmas action-platformer built for Raspberry Pi 5 and Xbox One controllers featuring Santa and reindeer flying across snowy rooftops through storms, barriers, evil snowmen, frozen goblins, and boss battles.",
-    link: "https://github.com/jbradburys-pi",
+    link: "https://aistudio.google.com/apps/a1d0b3a1-1c1d-44c1-88ff-7d1ada7c5ae5?showPreview=true&showAssistant=true",
   },
 
   // --- Arcade, Physics & Pi 5 Games ---
@@ -87,7 +87,7 @@ export const apps = [
     status: "Prototype",
     tags: ["Pixel Art", "Puzzle-Action", "Xbox Controller"],
     description: "High-DPI pixel-art 2D puzzle-action game inspired by Lemmings where you fly a tiny jetpack lemming to drop role crates for miniature walkers. Built for Xbox One controller and keyboard at 60 FPS.",
-    link: "https://github.com/jbradburys-pi",
+    link: "https://aistudio.google.com/apps/7938e4a4-0da8-48c9-92e1-74a2d52a8446?showPreview=true&showAssistant=true",
   },
   {
     name: "First Stage",
@@ -95,7 +95,7 @@ export const apps = [
     status: "Prototype",
     tags: ["Physics", "Space", "Landing"],
     description: "Pilot a reusable orbital booster back to Earth through shifting winds onto a pitching autonomous ocean drone ship.",
-    link: "https://github.com/jbradburys-pi",
+    link: "https://aistudio.google.com/apps/4df1fba3-8595-40af-a1e4-ace1aa3d6474?showPreview=true&showAssistant=true",
   },
   {
     name: "Ironwork RX",
@@ -103,7 +103,7 @@ export const apps = [
     status: "Prototype",
     tags: ["Rallycross", "Xbox Controller", "Single-File HTML"],
     description: "Skill-heavy weathered motorsport rallycross drift-and-jump track racer with analog Xbox One gamepad support, fixed-timestep slip-angle physics, Z-axis jumps, and procedural Web Audio.",
-    link: "https://github.com/jbradburys-pi",
+    link: "https://aistudio.google.com/apps/9763ea2e-67df-4041-b184-f53bae6813d9?showPreview=true&showAssistant=true",
   },
   {
     name: "TETHER — Raspberry Pi 5 Xbox One Salvage Game",
@@ -111,7 +111,7 @@ export const apps = [
     status: "Prototype",
     tags: ["Python", "pygame-ce", "Pi 5"],
     description: "A native Python + pygame-ce twin-stick orbital salvage game built for an Xbox One controller on Raspberry Pi 5 Desktop, complete with live controller diagnostics, source browser, and one-click zip installer.",
-    link: "https://github.com/jbradburys-pi",
+    link: "https://aistudio.google.com/apps/1a10f66a-2f9a-4a5f-86b6-839f2be60bf1?showPreview=true&showAssistant=true",
   },
   {
     name: "Pelagic Depths",
@@ -119,7 +119,7 @@ export const apps = [
     status: "Prototype",
     tags: ["3D", "Pi 5", "Xbox Controller"],
     description: "Smooth 3D underwater exploration and combat game optimized for Raspberry Pi 5 with native Xbox Gamepad support, procedural 3D biomes, and Web Audio sound effects.",
-    link: "https://github.com/jbradburys-pi",
+    link: "https://aistudio.google.com/apps/6789fc7f-2c33-4ca8-b274-b4e48e0b2a2e?showPreview=true&showAssistant=true",
   },
 
   // --- AI & NightCafe Tools ---
@@ -129,7 +129,7 @@ export const apps = [
     status: "Tool",
     tags: ["NightCafe", "Daily Challenge"],
     description: "Pull down the latest official NightCafe daily challenge URL, live entry countdowns, criteria, and recent challenge links.",
-    link: "https://aistudio.google.com/apps/27975e25-eb16-4b97-b8be-a25bc5468ead?showPreview=true&showAssistant=true&appParams=current-challenge",
+    link: "https://aistudio.google.com/apps/27975e25-eb16-4b97-b8be-a25bc5468ead?showPreview=true&showAssistant=true",
   },
   {
     name: "PersonaVault",
@@ -137,7 +137,7 @@ export const apps = [
     status: "Tool",
     tags: ["Gemini", "Workspace"],
     description: "A stateless, domain-isolated AI persona workspace powered by Gemini.",
-    link: "https://github.com/jbradburys-pi",
+    link: "https://aistudio.google.com/apps/06defe30-df2f-4414-a9ef-f7bc6d2aca7c?showPreview=true&showAssistant=true",
   },
   {
     name: "Prompt Diff Lab",
@@ -145,7 +145,7 @@ export const apps = [
     status: "Tool",
     tags: ["Z-Image-Turbo", "Nano Banana", "Prompts"],
     description: "Dark-studio workbench for reverse-engineering, comparing, and iteratively converging image generation prompts for Z-Image-Turbo and Nano Banana.",
-    link: "https://github.com/jbradburys-pi",
+    link: "https://aistudio.google.com/apps/e2267394-081c-4ffc-b32e-3e6741caf651?showPreview=true&showAssistant=true",
   },
   {
     name: "PersonaClash",
@@ -153,7 +153,7 @@ export const apps = [
     status: "Tool",
     tags: ["Gemini", "Multi-Persona", "Debate"],
     description: "Structured multi-persona AI debate workbench featuring Parallel Briefs, Single Cross-Rebuttal, Judge Verdict, model telemetry, and PPD cost analysis.",
-    link: "https://github.com/jbradburys-pi",
+    link: "https://aistudio.google.com/apps/3d53af18-65d9-4f24-8632-ef3dfb7b3756?showPreview=true&showAssistant=true",
   },
   {
     name: "DuelLoop",
@@ -161,6 +161,6 @@ export const apps = [
     status: "Tool",
     tags: ["Gemini API", "Recursive Chat"],
     description: "An isolated two-AI recursive conversation studio powered by server-side Gemini API calls.",
-    link: "https://github.com/jbradburys-pi",
+    link: "https://aistudio.google.com/apps/f8a4e08e-8e88-4201-bd35-db8c0edce491?showPreview=true&showAssistant=true",
   },
 ];
