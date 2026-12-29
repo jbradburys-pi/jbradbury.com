@@ -19,7 +19,7 @@ export function Hero({ appCount }: HeroProps) {
               Apps built with curiosity and code.
             </h1>
             <p className="mt-5 text-base lg:text-[17px] leading-[1.65] text-[#525866] max-w-[52ch]">
-              A portfolio homepage for {DOMAIN_NAME} showcasing apps created in Google AI Studio and published directly through GitHub Pages.
+              A portfolio homepage for {DOMAIN_NAME} showcasing apps created in Google AI Studio and published directly through GitHub Pages. VScode edited.
             </p>
             <div className="mt-8 flex flex-wrap items-center gap-5">
               <a
