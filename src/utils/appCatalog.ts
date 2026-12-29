@@ -4,7 +4,6 @@ export const GITHUB_USERNAME = 'jbradburys-pi';
 export const GITHUB_PROFILE_URL = 'https://github.com/jbradburys-pi';
 export const GITHUB_PAGES_HOST = 'jbradburys-pi.github.io';
 export const DOMAIN_NAME = 'jbradbury.com';
-export const CONTACT_EMAIL = 'jbradburys@gmail.com';
 
 export function isValidAppUrl(raw: string): boolean {
   const trimmed = raw.trim();

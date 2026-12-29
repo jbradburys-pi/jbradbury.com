@@ -1,7 +1,5 @@
-import { Check, Copy, ExternalLink, Mail } from 'lucide-react';
-import { useState } from 'react';
+import { ExternalLink } from 'lucide-react';
 import {
-  CONTACT_EMAIL,
   DOMAIN_NAME,
   GITHUB_PROFILE_URL,
   GITHUB_USERNAME,
@@ -13,18 +11,6 @@ interface AboutFooterProps {
 }
 
 export function AboutFooter({ onOpenManage, onExportAppsJs }: AboutFooterProps) {
-  const [copied, setCopied] = useState(false);
-
-  const copyEmail = async () => {
-    try {
-      await navigator.clipboard.writeText(CONTACT_EMAIL);
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 1800);
-    } catch {
-      setCopied(false);
-    }
-  };
-
   return (
     <>
       <section
@@ -50,39 +36,15 @@ export function AboutFooter({ onOpenManage, onExportAppsJs }: AboutFooterProps) 
               </a>
               .
             </p>
-            <div className="mt-6 flex flex-wrap items-center gap-3">
-              <a
-                href={`mailto:${CONTACT_EMAIL}`}
-                className="inline-flex items-center gap-2 px-4 py-2.5 text-sm font-medium text-white bg-[#1D4ED8] rounded-lg hover:bg-[#1E40AF] transition-colors whitespace-nowrap shrink-0"
-              >
-                <Mail className="w-4 h-4" />
-                {CONTACT_EMAIL}
-              </a>
-              <button
-                type="button"
-                onClick={copyEmail}
-                className="inline-flex items-center gap-2 px-4 py-2.5 text-sm font-medium text-[#111315] bg-white border border-[#DCE0E8] rounded-lg hover:border-[#1D4ED8] hover:text-[#1D4ED8] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                {copied ? (
-                  <>
-                    <Check className="w-4 h-4" />
-                    Copied
-                  </>
-                ) : (
-                  <>
-                    <Copy className="w-4 h-4" />
-                    Copy Email
-                  </>
-                )}
-              </button>
+            <div className="mt-6">
               <a
                 href={GITHUB_PROFILE_URL}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="inline-flex items-center gap-1.5 px-4 py-2.5 text-sm font-medium text-[#111315] bg-white border border-[#DCE0E8] rounded-lg hover:border-[#1D4ED8] hover:text-[#1D4ED8] transition-colors whitespace-nowrap shrink-0"
+                className="inline-flex items-center gap-2 px-4 py-2.5 text-sm font-medium text-white bg-[#1D4ED8] rounded-lg hover:bg-[#1E40AF] transition-colors whitespace-nowrap shrink-0"
               >
                 GitHub
-                <ExternalLink className="w-3.5 h-3.5" />
+                <ExternalLink className="w-4 h-4" />
               </a>
             </div>
           </div>
