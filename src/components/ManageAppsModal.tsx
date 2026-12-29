@@ -1,11 +1,15 @@
 import { Check, Copy, Download, Pencil, Plus, Trash2, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import type { AppFormValues, PortfolioApp } from '../types';
+import {
+  APP_CATEGORIES,
+  APP_STATUSES,
+  type AppFormValues,
+  type PortfolioApp,
+} from '../types';
 import {
   GITHUB_PROFILE_URL,
   buildPortfolioApp,
   formatAppsJsFile,
-  getLinkHost,
   validateAppInput,
 } from '../utils/appCatalog';
 
@@ -22,9 +26,11 @@ interface ManageAppsModalProps {
 
 const EMPTY_FORM: AppFormValues = {
   name: '',
+  category: APP_CATEGORIES[0],
+  status: 'Published',
+  tagsText: '',
   description: '',
   link: '',
-  imageUrl: '',
 };
 
 export function ManageAppsModal({
@@ -55,9 +61,11 @@ export function ManageAppsModal({
       setActiveIndex(editIndex);
       setForm({
         name: target.name,
+        category: target.category,
+        status: target.status,
+        tagsText: target.tags.join(', '),
         description: target.description,
         link: target.link,
-        imageUrl: target.imageUrl ?? '',
       });
       setMode('form');
     } else if (startInForm) {
@@ -105,9 +113,11 @@ export function ManageAppsModal({
     setActiveIndex(index);
     setForm({
       name: target.name,
+      category: target.category,
+      status: target.status,
+      tagsText: target.tags.join(', '),
       description: target.description,
       link: target.link,
-      imageUrl: target.imageUrl ?? '',
     });
     setErrors({});
     setMode('form');
@@ -144,18 +154,18 @@ export function ManageAppsModal({
       role="dialog"
       aria-modal="true"
       aria-labelledby="manage-apps-title"
-      className="fixed inset-0 z-50 flex justify-end bg-[#111315]/50 backdrop-blur-[2px]"
+      className="fixed inset-0 z-50 flex justify-end bg-[#05080C]/70 backdrop-blur-[2px]"
       onClick={onClose}
     >
       <div
-        className="relative w-full max-w-xl h-full bg-white border-l border-[#E4E6EB] shadow-2xl flex flex-col"
+        className="relative w-full max-w-xl h-full bg-[#111922] border-l border-[#243040] shadow-2xl flex flex-col"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="px-6 py-4 border-b border-[#E4E6EB] flex items-center justify-between gap-4 shrink-0">
+        <div className="px-6 py-4 border-b border-[#1E2A38] flex items-center justify-between gap-4 shrink-0">
           <div>
             <h2
               id="manage-apps-title"
-              className="font-display text-xl font-semibold text-[#111315]"
+              className="font-display text-xl font-semibold text-[#F2F6FA]"
             >
               {mode === 'form'
                 ? activeIndex !== null
@@ -163,15 +173,15 @@ export function ManageAppsModal({
                   : 'Add App'
                 : 'Manage Apps'}
             </h2>
-            <p className="text-xs text-[#525866] mt-0.5">
-              Saved locally in this browser. Export apps.js to commit to GitHub.
+            <p className="text-xs text-[#8FA4BA] mt-0.5">
+              Changes save locally in this browser. Export apps.js to commit to GitHub.
             </p>
           </div>
           <button
             type="button"
             onClick={onClose}
             aria-label="Close manage apps drawer"
-            className="inline-flex items-center justify-center w-9 h-9 rounded-lg text-[#525866] hover:text-[#111315] hover:bg-[#EFF1F5] transition-colors shrink-0 cursor-pointer"
+            className="inline-flex items-center justify-center w-9 h-9 rounded-lg text-[#9BB0C5] hover:text-[#F2F6FA] hover:bg-[#1C2734] transition-colors shrink-0 cursor-pointer"
           >
             <X className="w-5 h-5" />
           </button>
@@ -181,7 +191,7 @@ export function ManageAppsModal({
           {notice && (
             <p
               role="status"
-              className="mb-4 px-3.5 py-2.5 text-sm font-medium text-[#1D4ED8] bg-[#EFF6FF] rounded-lg"
+              className="mb-4 px-3.5 py-2.5 text-sm font-medium text-[#34D399] bg-[#34D399]/10 border border-[#34D399]/25 rounded-lg"
             >
               {notice}
             </p>
@@ -189,11 +199,11 @@ export function ManageAppsModal({
 
           {mode === 'list' ? (
             <div>
-              <div className="flex flex-wrap items-center justify-between gap-3 pb-5 border-b border-[#E4E6EB]">
+              <div className="flex flex-wrap items-center justify-between gap-3 pb-5 border-b border-[#1E2A38]">
                 <button
                   type="button"
                   onClick={openNewForm}
-                  className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium text-white bg-[#1D4ED8] rounded-lg hover:bg-[#1E40AF] transition-colors cursor-pointer"
+                  className="inline-flex items-center gap-2 px-4 py-2 text-sm font-semibold text-[#0D1218] bg-[#F59E0B] rounded-lg hover:bg-[#FBBF24] transition-colors cursor-pointer"
                 >
                   <Plus className="w-4 h-4" />
                   Add App
@@ -202,7 +212,7 @@ export function ManageAppsModal({
                   <button
                     type="button"
                     onClick={handleCopyJs}
-                    className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-[#111315] bg-[#EFF1F5] rounded-lg hover:bg-[#E2E5EC] transition-colors cursor-pointer"
+                    className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-[#E8DFCE] bg-[#1A2532] border border-[#2A394C] rounded-lg hover:border-[#F59E0B] transition-colors cursor-pointer"
                   >
                     {copiedJs ? (
                       <>
@@ -219,7 +229,7 @@ export function ManageAppsModal({
                   <button
                     type="button"
                     onClick={onExportAppsJs}
-                    className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-[#111315] bg-[#EFF1F5] rounded-lg hover:bg-[#E2E5EC] transition-colors cursor-pointer"
+                    className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-[#E8DFCE] bg-[#1A2532] border border-[#2A394C] rounded-lg hover:border-[#F59E0B] transition-colors cursor-pointer"
                   >
                     <Download className="w-3.5 h-3.5" />
                     Export apps.js
@@ -228,22 +238,22 @@ export function ManageAppsModal({
               </div>
 
               {apps.length === 0 ? (
-                <p className="py-12 text-center text-sm text-[#525866]">
-                  No apps listed yet. Click <strong>Add App</strong> to add your first entry.
+                <p className="py-12 text-center text-sm text-[#8FA4BA]">
+                  No apps listed yet. Click <strong>Add App</strong> to create one.
                 </p>
               ) : (
-                <ul className="divide-y divide-[#ECEEF2]">
+                <ul className="divide-y divide-[#1E2A38]">
                   {apps.map((app, index) => (
                     <li
                       key={`${app.name}-${index}`}
                       className="py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
                     >
                       <div className="min-w-0">
-                        <p className="font-display text-base font-semibold text-[#111315] truncate">
+                        <p className="font-display text-base font-semibold text-[#F2F6FA] truncate">
                           {app.name}
                         </p>
-                        <p className="mt-0.5 text-xs font-mono text-[#525866] truncate">
-                          {getLinkHost(app.link) || app.link}
+                        <p className="mt-0.5 text-xs text-[#8FA4BA]">
+                          {app.category} <span aria-hidden="true">·</span> {app.status}
                         </p>
                       </div>
                       <div className="flex items-center gap-2 shrink-0">
@@ -263,7 +273,7 @@ export function ManageAppsModal({
                             <button
                               type="button"
                               onClick={() => setConfirmDeleteIdx(null)}
-                              className="px-2.5 py-1.5 text-xs font-medium text-[#525866] hover:text-[#111315] cursor-pointer"
+                              className="px-2.5 py-1.5 text-xs font-medium text-[#9BB0C5] hover:text-[#F2F6FA] cursor-pointer"
                             >
                               Cancel
                             </button>
@@ -274,7 +284,7 @@ export function ManageAppsModal({
                               type="button"
                               onClick={() => openEditForm(index)}
                               aria-label={`Edit ${app.name}`}
-                              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[#111315] bg-[#EFF1F5] rounded-md hover:bg-[#E2E5EC] transition-colors cursor-pointer"
+                              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[#E8DFCE] bg-[#1A2532] border border-[#2A394C] rounded-md hover:border-[#F59E0B] transition-colors cursor-pointer"
                             >
                               <Pencil className="w-3.5 h-3.5" />
                               Edit
@@ -283,7 +293,7 @@ export function ManageAppsModal({
                               type="button"
                               onClick={() => setConfirmDeleteIdx(index)}
                               aria-label={`Remove ${app.name}`}
-                              className="inline-flex items-center justify-center w-8 h-8 rounded-md text-[#525866] hover:text-[#B91C1C] hover:bg-[#FEF2F2] transition-colors cursor-pointer"
+                              className="inline-flex items-center justify-center w-8 h-8 rounded-md text-[#8FA4BA] hover:text-[#F87171] hover:bg-[#7F1D1D]/25 transition-colors cursor-pointer"
                             >
                               <Trash2 className="w-4 h-4" />
                             </button>
@@ -298,7 +308,7 @@ export function ManageAppsModal({
           ) : (
             <form onSubmit={handleSubmit} noValidate className="space-y-5">
               <div>
-                <label htmlFor="field-name" className="block text-xs font-semibold text-[#111315] mb-1.5">
+                <label htmlFor="field-name" className="block text-xs font-semibold text-[#E8DFCE] mb-1.5">
                   App Name *
                 </label>
                 <input
@@ -306,34 +316,92 @@ export function ManageAppsModal({
                   type="text"
                   value={form.name}
                   onChange={(e) => setForm({ ...form, name: e.target.value })}
-                  placeholder="Enter your app name"
-                  className="w-full h-10 px-3 text-sm bg-white border border-[#DCE0E8] rounded-lg focus:border-[#1D4ED8] focus:outline-none"
+                  placeholder="Enter app name"
+                  className="w-full h-10 px-3 text-sm bg-[#0D1218] border border-[#2A394C] rounded-lg text-[#F2F6FA] placeholder:text-[#5F7388] focus:border-[#F59E0B] focus:outline-none"
                 />
                 {errors.name && (
-                  <p className="mt-1 text-xs text-[#B91C1C]">{errors.name}</p>
+                  <p className="mt-1 text-xs text-[#F87171]">{errors.name}</p>
                 )}
               </div>
 
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label htmlFor="field-category" className="block text-xs font-semibold text-[#E8DFCE] mb-1.5">
+                    Category *
+                  </label>
+                  <select
+                    id="field-category"
+                    value={form.category}
+                    onChange={(e) => setForm({ ...form, category: e.target.value })}
+                    className="w-full h-10 px-3 text-sm bg-[#0D1218] border border-[#2A394C] rounded-lg text-[#F2F6FA] focus:border-[#F59E0B] focus:outline-none"
+                  >
+                    {APP_CATEGORIES.map((cat) => (
+                      <option key={cat} value={cat}>
+                        {cat}
+                      </option>
+                    ))}
+                  </select>
+                  {errors.category && (
+                    <p className="mt-1 text-xs text-[#F87171]">{errors.category}</p>
+                  )}
+                </div>
+
+                <div>
+                  <label htmlFor="field-status" className="block text-xs font-semibold text-[#E8DFCE] mb-1.5">
+                    Status *
+                  </label>
+                  <select
+                    id="field-status"
+                    value={form.status}
+                    onChange={(e) => setForm({ ...form, status: e.target.value })}
+                    className="w-full h-10 px-3 text-sm bg-[#0D1218] border border-[#2A394C] rounded-lg text-[#F2F6FA] focus:border-[#F59E0B] focus:outline-none"
+                  >
+                    {APP_STATUSES.map((st) => (
+                      <option key={st} value={st}>
+                        {st}
+                      </option>
+                    ))}
+                  </select>
+                  {errors.status && (
+                    <p className="mt-1 text-xs text-[#F87171]">{errors.status}</p>
+                  )}
+                </div>
+              </div>
+
               <div>
-                <label htmlFor="field-description" className="block text-xs font-semibold text-[#111315] mb-1.5">
-                  Short Description *
+                <label htmlFor="field-tags" className="block text-xs font-semibold text-[#E8DFCE] mb-1.5">
+                  Tags (comma separated)
+                </label>
+                <input
+                  id="field-tags"
+                  type="text"
+                  value={form.tagsText}
+                  onChange={(e) => setForm({ ...form, tagsText: e.target.value })}
+                  placeholder="Physics, Vector, Space"
+                  className="w-full h-10 px-3 text-sm bg-[#0D1218] border border-[#2A394C] rounded-lg text-[#F2F6FA] placeholder:text-[#5F7388] focus:border-[#F59E0B] focus:outline-none"
+                />
+              </div>
+
+              <div>
+                <label htmlFor="field-description" className="block text-xs font-semibold text-[#E8DFCE] mb-1.5">
+                  Description *
                 </label>
                 <textarea
                   id="field-description"
                   rows={3}
                   value={form.description}
                   onChange={(e) => setForm({ ...form, description: e.target.value })}
-                  placeholder="Short one-sentence description of what this app does."
-                  className="w-full p-3 text-sm bg-white border border-[#DCE0E8] rounded-lg focus:border-[#1D4ED8] focus:outline-none resize-y"
+                  placeholder="Short description of the app."
+                  className="w-full p-3 text-sm bg-[#0D1218] border border-[#2A394C] rounded-lg text-[#F2F6FA] placeholder:text-[#5F7388] focus:border-[#F59E0B] focus:outline-none resize-y"
                 />
                 {errors.description && (
-                  <p className="mt-1 text-xs text-[#B91C1C]">{errors.description}</p>
+                  <p className="mt-1 text-xs text-[#F87171]">{errors.description}</p>
                 )}
               </div>
 
               <div>
-                <label htmlFor="field-link" className="block text-xs font-semibold text-[#111315] mb-1.5">
-                  AI Studio Link or GitHub Repo URL *
+                <label htmlFor="field-link" className="block text-xs font-semibold text-[#E8DFCE] mb-1.5">
+                  Launch / Repo Link (optional)
                 </label>
                 <input
                   id="field-link"
@@ -341,31 +409,14 @@ export function ManageAppsModal({
                   value={form.link}
                   onChange={(e) => setForm({ ...form, link: e.target.value })}
                   placeholder={`${GITHUB_PROFILE_URL}/your-repo`}
-                  className="w-full h-10 px-3 text-sm font-mono bg-white border border-[#DCE0E8] rounded-lg focus:border-[#1D4ED8] focus:outline-none"
+                  className="w-full h-10 px-3 text-sm font-mono bg-[#0D1218] border border-[#2A394C] rounded-lg text-[#F2F6FA] placeholder:text-[#5F7388] focus:border-[#F59E0B] focus:outline-none"
                 />
                 {errors.link && (
-                  <p className="mt-1 text-xs text-[#B91C1C]">{errors.link}</p>
+                  <p className="mt-1 text-xs text-[#F87171]">{errors.link}</p>
                 )}
               </div>
 
-              <div>
-                <label htmlFor="field-image" className="block text-xs font-semibold text-[#111315] mb-1.5">
-                  Preview Image URL (optional)
-                </label>
-                <input
-                  id="field-image"
-                  type="url"
-                  value={form.imageUrl}
-                  onChange={(e) => setForm({ ...form, imageUrl: e.target.value })}
-                  placeholder="https:// or ./images/preview.png"
-                  className="w-full h-10 px-3 text-sm font-mono bg-white border border-[#DCE0E8] rounded-lg focus:border-[#1D4ED8] focus:outline-none"
-                />
-                {errors.imageUrl && (
-                  <p className="mt-1 text-xs text-[#B91C1C]">{errors.imageUrl}</p>
-                )}
-              </div>
-
-              <div className="pt-4 border-t border-[#E4E6EB] flex items-center justify-end gap-3">
+              <div className="pt-4 border-t border-[#1E2A38] flex items-center justify-end gap-3">
                 <button
                   type="button"
                   onClick={() => {
@@ -373,15 +424,15 @@ export function ManageAppsModal({
                     setActiveIndex(null);
                     setErrors({});
                   }}
-                  className="px-4 py-2 text-sm font-medium text-[#525866] hover:text-[#111315] transition-colors cursor-pointer"
+                  className="px-4 py-2 text-sm font-medium text-[#9BB0C5] hover:text-[#F2F6FA] transition-colors cursor-pointer"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
-                  className="px-5 py-2 text-sm font-semibold text-white bg-[#1D4ED8] rounded-lg hover:bg-[#1E40AF] transition-colors cursor-pointer"
+                  className="px-5 py-2 text-sm font-semibold text-[#0D1218] bg-[#F59E0B] rounded-lg hover:bg-[#FBBF24] transition-colors cursor-pointer"
                 >
-                  {activeIndex !== null ? 'Save Changes' : 'Add to Portfolio'}
+                  {activeIndex !== null ? 'Save Changes' : 'Add to Catalog'}
                 </button>
               </div>
             </form>

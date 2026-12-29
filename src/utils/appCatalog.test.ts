@@ -2,98 +2,169 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   buildPortfolioApp,
+  countByCategory,
   filterApps,
   formatAppsJsFile,
-  getInitials,
+  getAppVisualTheme,
+  getCatalogSignature,
   getLinkHost,
   getLinkLabel,
+  getSpotlightApps,
   isValidAppUrl,
   normalizeApps,
+  parseTagsText,
   validateAppInput,
 } from './appCatalog';
 import type { PortfolioApp } from '../types';
 
 const fixtures: PortfolioApp[] = [
   {
-    name: 'Sample One',
-    description: 'Simple utility for quick notes.',
-    link: 'https://github.com/jbradburys-pi/sample-one',
+    name: 'Orbital Tow — Vector Thrust',
+    category: 'Arcade & Physics',
+    status: 'Published',
+    tags: ['Physics', 'Vector'],
+    description: 'Tow orbital cargo with retro thrust controls.',
+    link: '',
   },
   {
-    name: 'Sample Two',
-    description: 'Interactive web helper built in Google AI Studio.',
-    link: 'https://aistudio.google.com/apps/example',
+    name: 'Frostpine Dash',
+    category: 'Watercolour & Winter',
+    status: 'Published',
+    tags: ['Winter', 'Watercolour'],
+    description: 'Fast dash across misty alpine pines.',
+    link: 'https://github.com/jbradburys-pi/frostpine-dash',
+  },
+  {
+    name: 'Prompt Sketch',
+    category: 'AI & Creative Tools',
+    status: 'Tool',
+    tags: ['AI', 'Tools'],
+    description: 'Lightweight creative experiment.',
+    link: 'https://aistudio.google.com/apps/demo',
   },
 ];
 
-test('isValidAppUrl accepts http(s) and relative paths and rejects unsafe schemes', () => {
+test('isValidAppUrl validates http(s) and relative paths and blocks unsafe schemes', () => {
   assert.equal(isValidAppUrl('https://github.com/jbradburys-pi'), true);
-  assert.equal(isValidAppUrl('./images/preview.png'), true);
+  assert.equal(isValidAppUrl('./play/index.html'), true);
   assert.equal(isValidAppUrl('javascript:alert(1)'), false);
-  assert.equal(isValidAppUrl('not a url'), false);
   assert.equal(isValidAppUrl(''), false);
 });
 
-test('filterApps matches name, description, and link case-insensitively', () => {
-  assert.equal(filterApps(fixtures, '').length, 2);
-  assert.equal(filterApps(fixtures, 'notes').length, 1);
-  assert.equal(filterApps(fixtures, 'aistudio')[0].name, 'Sample Two');
-  assert.equal(filterApps(fixtures, 'missing').length, 0);
+test('getSpotlightApps selects only Published entries', () => {
+  const spotlight = getSpotlightApps(fixtures);
+  assert.equal(spotlight.length, 2);
+  assert.equal(spotlight[0].name, 'Orbital Tow — Vector Thrust');
+  assert.equal(spotlight[1].name, 'Frostpine Dash');
 });
 
-test('validateAppInput enforces required fields and URL validation', () => {
+test('filterApps filters by category and search query including tags', () => {
+  assert.equal(filterApps(fixtures, 'All', '').length, 3);
+  assert.equal(filterApps(fixtures, 'Arcade & Physics', '').length, 1);
+  assert.equal(filterApps(fixtures, 'Watercolour & Winter', '').length, 1);
+  assert.equal(filterApps(fixtures, 'AI & Creative Tools', '').length, 1);
+  assert.equal(filterApps(fixtures, 'All', 'vector').length, 1);
+  assert.equal(filterApps(fixtures, 'Arcade & Physics', 'winter').length, 0);
+  assert.equal(countByCategory(fixtures, 'All'), 3);
+  assert.equal(countByCategory(fixtures, 'Arcade & Physics'), 1);
+});
+
+test('parseTagsText trims and deduplicates tags', () => {
+  assert.deepEqual(parseTagsText(' Physics, Vector, physics , , Space '), [
+    'Physics',
+    'Vector',
+    'Space',
+  ]);
+});
+
+test('validateAppInput and buildPortfolioApp handle optional link cleanly', () => {
   const invalid = validateAppInput({
     name: '',
+    category: '',
+    status: '',
+    tagsText: '',
     description: '',
-    link: 'javascript:void(0)',
-    imageUrl: 'bad url',
+    link: 'javascript:alert(1)',
   });
   assert.equal(invalid.valid, false);
   assert.ok(invalid.errors.name);
+  assert.ok(invalid.errors.category);
+  assert.ok(invalid.errors.status);
   assert.ok(invalid.errors.description);
   assert.ok(invalid.errors.link);
-  assert.ok(invalid.errors.imageUrl);
 
-  const valid = validateAppInput({
-    name: 'Sample Three',
-    description: 'Does one clear job.',
-    link: 'https://github.com/jbradburys-pi/sample-three',
-    imageUrl: '',
+  const validNoLink = validateAppInput({
+    name: 'Nova Drift',
+    category: 'Arcade & Physics',
+    status: 'Published',
+    tagsText: 'Arcade, Retro',
+    description: 'Pilot through asteroids.',
+    link: '',
   });
-  assert.equal(valid.valid, true);
-  const built = buildPortfolioApp({
-    name: ' Sample Three ',
-    description: ' Does one clear job. ',
-    link: ' https://github.com/jbradburys-pi/sample-three ',
-    imageUrl: '',
-  });
-  assert.deepEqual(built, {
-    name: 'Sample Three',
-    description: 'Does one clear job.',
-    link: 'https://github.com/jbradburys-pi/sample-three',
-  });
+  assert.equal(validNoLink.valid, true);
+  assert.deepEqual(
+    buildPortfolioApp({
+      name: ' Nova Drift ',
+      category: 'Arcade & Physics',
+      status: 'Published',
+      tagsText: 'Arcade, Retro',
+      description: ' Pilot through asteroids. ',
+      link: '',
+    }),
+    {
+      name: 'Nova Drift',
+      category: 'Arcade & Physics',
+      status: 'Published',
+      tags: ['Arcade', 'Retro'],
+      description: 'Pilot through asteroids.',
+      link: '',
+    }
+  );
 });
 
-test('normalizeApps filters invalid entries safely', () => {
+test('normalizeApps rejects unsafe links and keeps valid 6-field entries', () => {
   const normalized = normalizeApps([
     fixtures[0],
-    { name: 'Broken', description: 'Bad URL', link: 'javascript:alert(1)' },
+    fixtures[2],
+    {
+      name: 'Bad Entry',
+      category: 'AI & Creative Tools',
+      status: 'Prototype',
+      tags: ['Test'],
+      description: 'Unsafe URL.',
+      link: 'javascript:void(0)',
+    },
     null,
   ]);
-  assert.equal(normalized.length, 1);
-  assert.equal(normalized[0].name, 'Sample One');
+  assert.equal(normalized.length, 2);
+  assert.equal(normalized[0].name, 'Orbital Tow — Vector Thrust');
+  assert.equal(normalized[1].status, 'Tool');
 });
 
-test('formatAppsJsFile exports a valid ES module snippet', () => {
-  const output = formatAppsJsFile(fixtures);
-  assert.ok(output.includes('export const apps = ['));
-  assert.ok(output.includes('"https://github.com/jbradburys-pi/sample-one"'));
-});
+test('formatAppsJsFile, catalog signature, theme mapping, and link labels work as expected', () => {
+  const js = formatAppsJsFile(fixtures.slice(0, 1));
+  assert.ok(js.includes('export const apps = ['));
+  assert.ok(js.includes('"category": "Arcade & Physics"'));
+  assert.ok(js.includes('"status": "Published"'));
 
-test('link helpers and initials return clean display strings', () => {
-  assert.equal(getLinkLabel('https://github.com/jbradburys-pi/repo'), 'View on GitHub');
-  assert.equal(getLinkLabel('https://aistudio.google.com/apps/demo'), 'Open App');
+  const sigA = getCatalogSignature(fixtures.slice(0, 1));
+  const sigB = getCatalogSignature(fixtures);
+  assert.equal(sigA, getCatalogSignature(fixtures.slice(0, 1)));
+  assert.notEqual(sigA, sigB);
+
+  assert.equal(getAppVisualTheme(fixtures[0]), 'orbital');
+  assert.equal(getAppVisualTheme(fixtures[1]), 'frostpine');
+  assert.equal(getAppVisualTheme(fixtures[2]), 'aiLab');
+  assert.equal(
+    getAppVisualTheme({
+      ...fixtures[0],
+      name: 'TETHER — Raspberry Pi 5 Xbox One Salvage Game',
+    }),
+    'orbital'
+  );
+  assert.equal(getLinkLabel(''), 'GitHub Profile');
+  assert.equal(getLinkLabel('https://github.com/jbradburys-pi'), 'GitHub Profile');
+  assert.equal(getLinkLabel('https://github.com/jbradburys-pi/frostpine-dash'), 'View Repo');
+  assert.equal(getLinkLabel('https://aistudio.google.com/apps/demo'), 'Launch App');
   assert.equal(getLinkHost('https://www.github.com/jbradburys-pi'), 'github.com');
-  assert.equal(getInitials('Sample App'), 'SA');
-  assert.equal(getInitials('Timer'), 'TI');
 });

@@ -4,31 +4,54 @@ import { AppDetailModal } from './components/AppDetailModal';
 import { AppsSection } from './components/AppsSection';
 import { Header } from './components/Header';
 import { Hero } from './components/Hero';
-import { HostingSection } from './components/HostingSection';
+import { HostingDrawer } from './components/HostingDrawer';
 import { ManageAppsModal } from './components/ManageAppsModal';
+import { SpotlightSection } from './components/SpotlightSection';
 import { apps as sourceApps } from './data/apps.js';
-import type { PortfolioApp } from './types';
-import { filterApps, formatAppsJsFile, normalizeApps } from './utils/appCatalog';
+import type { FilterCategory, PortfolioApp } from './types';
+import {
+  filterApps,
+  formatAppsJsFile,
+  getCatalogSignature,
+  getSpotlightApps,
+  normalizeApps,
+} from './utils/appCatalog';
 
-const LEGACY_STORAGE_KEY = 'jbradbury_apps_catalog_v1';
-const STORAGE_KEY = 'jbradbury_apps_v2';
+const LEGACY_KEYS = [
+  'jbradbury_apps_catalog_v1',
+  'jbradbury_apps_v2',
+  'jbradbury_apps_v3',
+];
+const STORAGE_KEY = 'jbradbury_apps_v4';
+
+const SOURCE_APPS = normalizeApps(sourceApps);
+const SOURCE_SIGNATURE = getCatalogSignature(SOURCE_APPS);
 
 function loadInitialApps(): PortfolioApp[] {
   try {
-    window.localStorage.removeItem(LEGACY_STORAGE_KEY);
+    for (const key of LEGACY_KEYS) {
+      window.localStorage.removeItem(key);
+    }
     const saved = window.localStorage.getItem(STORAGE_KEY);
     if (saved) {
       const parsed: unknown = JSON.parse(saved);
-      return normalizeApps(parsed);
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        const record = parsed as { sourceSignature?: unknown; apps?: unknown };
+        if (record.sourceSignature === SOURCE_SIGNATURE) {
+          const normalized = normalizeApps(record.apps);
+          if (normalized.length > 0) return normalized;
+        }
+      }
     }
   } catch {
-    // Fall back to src/data/apps.js when storage is unavailable or invalid.
+    // Fall back to src/data/apps.js if localStorage is unavailable.
   }
-  return normalizeApps(sourceApps);
+  return SOURCE_APPS;
 }
 
 export default function App() {
   const [apps, setApps] = useState<PortfolioApp[]>(loadInitialApps);
+  const [activeCategory, setActiveCategory] = useState<FilterCategory>('All');
   const [query, setQuery] = useState('');
   const [selectedIndex, setSelectedIndex] = useState<number | null>(null);
   const [manageOpen, setManageOpen] = useState(false);
@@ -37,13 +60,21 @@ export default function App() {
 
   useEffect(() => {
     try {
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(apps));
+      window.localStorage.setItem(
+        STORAGE_KEY,
+        JSON.stringify({ sourceSignature: SOURCE_SIGNATURE, apps })
+      );
     } catch {
-      // Ignore storage quota issues.
+      // Ignore quota errors.
     }
   }, [apps]);
 
-  const visibleApps = useMemo(() => filterApps(apps, query), [apps, query]);
+  const spotlightApps = useMemo(() => getSpotlightApps(apps), [apps]);
+  const filteredApps = useMemo(
+    () => filterApps(apps, activeCategory, query),
+    [apps, activeCategory, query]
+  );
+
   const selectedApp = selectedIndex !== null ? apps[selectedIndex] ?? null : null;
 
   const handleSaveApp = (app: PortfolioApp, index: number | null) => {
@@ -94,34 +125,35 @@ export default function App() {
     setManageOpen(true);
   };
 
-  const handleSelectVisibleApp = (target: PortfolioApp) => {
+  const handleSelectApp = (target: PortfolioApp) => {
     const realIndex = apps.indexOf(target);
     if (realIndex !== -1) setSelectedIndex(realIndex);
   };
 
   return (
-    <div className="min-h-screen flex flex-col bg-[#FAFAFB] text-[#111315]">
+    <div className="min-h-screen flex flex-col bg-[#0D1218] text-[#F2F6FA]">
       <Header onOpenManage={openManageList} />
 
       <main className="flex-1">
-        <Hero appCount={apps.length} />
+        <Hero totalApps={apps.length} publishedCount={spotlightApps.length} />
+        <SpotlightSection apps={spotlightApps} onSelectApp={handleSelectApp} />
         <AppsSection
-          apps={visibleApps}
-          totalCount={apps.length}
+          allApps={apps}
+          filteredApps={filteredApps}
+          activeCategory={activeCategory}
           query={query}
+          onCategoryChange={setActiveCategory}
           onQueryChange={setQuery}
-          onSelectApp={(app) => handleSelectVisibleApp(app)}
+          onSelectApp={handleSelectApp}
           onOpenAdd={openManageAdd}
         />
-        <HostingSection
-          onExportAppsJs={handleExportAppsJs}
-          onOpenManage={openManageList}
-        />
-        <AboutFooter
-          onOpenManage={openManageList}
-          onExportAppsJs={handleExportAppsJs}
-        />
       </main>
+
+      <HostingDrawer
+        onExportAppsJs={handleExportAppsJs}
+        onOpenManage={openManageList}
+      />
+      <AboutFooter />
 
       <AppDetailModal
         app={selectedApp}

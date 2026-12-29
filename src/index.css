@@ -10,8 +10,9 @@
   html {
     scroll-behavior: smooth;
     font-family: var(--font-sans);
-    background-color: #FAFAFB;
-    color: #111315;
+    background-color: #0D1218;
+    color: #F2F6FA;
+    color-scheme: dark;
   }
 
   h1, h2, h3, .font-display {
@@ -19,12 +20,28 @@
   }
 
   button, a, input, select, textarea {
-    outline-color: #1D4ED8;
+    outline-color: #F59E0B;
+  }
+
+  @keyframes subtle-drift {
+    0%, 100% {
+      transform: translate3d(0, 0, 0);
+    }
+    50% {
+      transform: translate3d(0, -5px, 0);
+    }
+  }
+
+  .animate-subtle-drift {
+    animation: subtle-drift 6.5s ease-in-out infinite;
   }
 
   @media (prefers-reduced-motion: reduce) {
     html {
       scroll-behavior: auto;
+    }
+    .animate-subtle-drift {
+      animation: none;
     }
     *, *::before, *::after {
       animation-duration: 0.01ms !important;
