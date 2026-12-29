@@ -19,7 +19,7 @@ export const apps = [
     status: "Published",
     tags: ["Vector", "Xbox Controller", "Twin-Stick"],
     description: "Twin-stick vector thrust cavern rescue game with an independent 360-degree always-firing turret, Xbox controller support, and 5 hostile sectors.",
-    link: "https://github.com/jbradburys-pi",
+    link: "https://orbital-tow-vector-thrust.ai.studio",
   },
   {
     name: "Frostpine Dash",
@@ -27,7 +27,7 @@ export const apps = [
     status: "Published",
     tags: ["16-bit", "Platformer", "Winter"],
     description: "A crisp 16-bit winter arcade momentum platformer starring a blue supersonic hedgehog in a crimson Santa hat across three snowy zones.",
-    link: "https://github.com/jbradburys-pi",
+    link: "https://frostpine-dash.ai.studio",
   },
 
   // --- Watercolour & Winter Games ---
@@ -129,7 +129,7 @@ export const apps = [
     status: "Tool",
     tags: ["NightCafe", "Daily Challenge"],
     description: "Pull down the latest official NightCafe daily challenge URL, live entry countdowns, criteria, and recent challenge links.",
-    link: "https://github.com/jbradburys-pi",
+    link: "https://aistudio.google.com/apps/27975e25-eb16-4b97-b8be-a25bc5468ead?showPreview=true&showAssistant=true&appParams=current-challenge",
   },
   {
     name: "PersonaVault",
