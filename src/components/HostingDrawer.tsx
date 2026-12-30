@@ -90,9 +90,9 @@ export function HostingDrawer({
                 <button
                   type="button"
                   onClick={onOpenManage}
-                  className="px-4 py-2 text-xs font-semibold text-[#0D1218] bg-[#F59E0B] rounded-lg hover:bg-[#FBBF24] transition-colors cursor-pointer"
+                  className="px-4 py-2 text-xs font-semibold text-[#0D1218] bg-[#F59E0B] rounded-lg hover:bg-[#FBBF24] transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FDE68A]"
                 >
-                  Manage Apps
+                  Edit Catalog
                 </button>
                 <button
                   type="button"

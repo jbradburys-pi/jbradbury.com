@@ -1,5 +1,6 @@
 import { Check, Copy, Download, Pencil, Plus, Trash2, X } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { useDialogFocusTrap } from '../hooks/useDialogFocusTrap';
 import {
   APP_CATEGORIES,
   APP_STATUSES,
@@ -43,6 +44,7 @@ export function ManageAppsModal({
   onDeleteApp,
   onExportAppsJs,
 }: ManageAppsModalProps) {
+  const dialogRef = useRef<HTMLDivElement | null>(null);
   const [mode, setMode] = useState<'list' | 'form'>('list');
   const [activeIndex, setActiveIndex] = useState<number | null>(null);
   const [form, setForm] = useState<AppFormValues>(EMPTY_FORM);
@@ -79,19 +81,7 @@ export function ManageAppsModal({
     }
   }, [open, startInForm, editIndex, apps]);
 
-  useEffect(() => {
-    if (!open) return;
-    const handleKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
-    };
-    const previousOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
-    window.addEventListener('keydown', handleKey);
-    return () => {
-      document.body.style.overflow = previousOverflow;
-      window.removeEventListener('keydown', handleKey);
-    };
-  }, [open, onClose]);
+  useDialogFocusTrap(open, dialogRef, onClose);
 
   if (!open) return null;
 
@@ -158,7 +148,9 @@ export function ManageAppsModal({
       onClick={onClose}
     >
       <div
-        className="relative w-full max-w-xl h-full bg-[#111922] border-l border-[#243040] shadow-2xl flex flex-col"
+        ref={dialogRef}
+        tabIndex={-1}
+        className="relative w-full max-w-xl h-full bg-[#111922] border-l border-[#243040] shadow-2xl flex flex-col focus:outline-none"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="px-6 py-4 border-b border-[#1E2A38] flex items-center justify-between gap-4 shrink-0">
@@ -171,17 +163,17 @@ export function ManageAppsModal({
                 ? activeIndex !== null
                   ? 'Edit App'
                   : 'Add App'
-                : 'Manage Apps'}
+                : 'Edit Catalog'}
             </h2>
             <p className="text-xs text-[#8FA4BA] mt-0.5">
-              Changes save locally in this browser. Export apps.js to commit to GitHub.
+              Edits persist in this browser only. Export apps.js and commit it to update the live site.
             </p>
           </div>
           <button
             type="button"
             onClick={onClose}
-            aria-label="Close manage apps drawer"
-            className="inline-flex items-center justify-center w-9 h-9 rounded-lg text-[#9BB0C5] hover:text-[#F2F6FA] hover:bg-[#1C2734] transition-colors shrink-0 cursor-pointer"
+            aria-label="Close edit catalog drawer"
+            className="inline-flex items-center justify-center w-9 h-9 rounded-lg text-[#9BB0C5] hover:text-[#F2F6FA] hover:bg-[#1C2734] transition-colors shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F59E0B]"
           >
             <X className="w-5 h-5" />
           </button>

@@ -25,10 +25,13 @@ import {
 import {
   BEST_SCORE_STORAGE_KEY,
   FX_STORAGE_KEY,
+  createEmptyManualInput,
   readStoredBestScore,
   readStoredFxPreference,
+  type ManualInput,
   type PilotMode,
 } from './utils/skirmishEngine';
+import { detectTouchInput } from './utils/uiHelpers';
 import {
   MUSIC_DEFAULT_VOLUME,
   MUSIC_ENABLED_STORAGE_KEY,
@@ -144,7 +147,20 @@ export default function App() {
     bannerSubtext: '',
   }));
   const playModeRef = useRef<boolean>(false);
+  const touchInputRef = useRef<ManualInput>(createEmptyManualInput());
   const thrustBarRef = useRef<HTMLDivElement | null>(null);
+  const [isTouchDevice, setIsTouchDevice] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    const coarse =
+      typeof window.matchMedia === 'function'
+        ? window.matchMedia('(pointer: coarse)').matches
+        : false;
+    return detectTouchInput(
+      'ontouchstart' in window,
+      navigator.maxTouchPoints ?? 0,
+      coarse
+    );
+  });
   const sidEngineRef = useRef<ReturnType<typeof createSidMusicEngine> | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const activeAudioUrlRef = useRef<string>('');
@@ -183,6 +199,19 @@ export default function App() {
     };
     mq.addEventListener('change', handleChange);
     return () => mq.removeEventListener('change', handleChange);
+  }, []);
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+    const mq = window.matchMedia('(pointer: coarse)');
+    const syncTouch = () => {
+      setIsTouchDevice(
+        detectTouchInput('ontouchstart' in window, navigator.maxTouchPoints ?? 0, mq.matches)
+      );
+    };
+    syncTouch();
+    mq.addEventListener('change', syncTouch);
+    return () => mq.removeEventListener('change', syncTouch);
   }, []);
 
   // Initialize SID music controller without autoplaying on load
@@ -439,7 +468,33 @@ export default function App() {
     }
   }, [bestScore]);
 
+  const setTouchControl = useCallback(
+    (control: keyof ManualInput, active: boolean) => {
+      touchInputRef.current[control] = active;
+    },
+    []
+  );
+
+  const bindTouchButton = (control: keyof ManualInput) => ({
+    onPointerDown: (e: React.PointerEvent<HTMLButtonElement>) => {
+      e.preventDefault();
+      try {
+        e.currentTarget.setPointerCapture(e.pointerId);
+      } catch {
+        // Ignore if pointer capture is unsupported in synthetic events.
+      }
+      setTouchControl(control, true);
+    },
+    onPointerUp: (e: React.PointerEvent<HTMLButtonElement>) => {
+      e.preventDefault();
+      setTouchControl(control, false);
+    },
+    onPointerCancel: () => setTouchControl(control, false),
+    onPointerLeave: () => setTouchControl(control, false),
+  });
+
   const handleExitPlayMode = useCallback(() => {
+    touchInputRef.current = createEmptyManualInput();
     setPlayMode(false);
     setPilotMode('auto');
     setHudStats((prev) => ({
@@ -549,6 +604,7 @@ export default function App() {
         onPilotModeChange={setPilotMode}
         playMode={playMode}
         initialBestScore={bestScore}
+        touchInputRef={touchInputRef}
         onExitPlayMode={handleExitPlayMode}
         onHudStatsChange={handleHudStatsChange}
         onThrustChargeChange={handleThrustChargeChange}
@@ -577,7 +633,12 @@ export default function App() {
         />
 
         <main className="relative z-10 flex-1">
-          <Hero totalApps={apps.length} publishedCount={spotlightApps.length} />
+          <Hero
+            totalApps={apps.length}
+            publishedCount={spotlightApps.length}
+            bestScore={bestScore}
+            onEnterPlayMode={handleEnterPlayMode}
+          />
           <SpotlightSection apps={spotlightApps} onSelectApp={handleSelectApp} />
           <AppsSection
             allApps={apps}
@@ -732,12 +793,69 @@ export default function App() {
             </div>
           )}
 
-          <div className="flex justify-center">
-            <p className="font-mono text-[10px] sm:text-[11px] tracking-[0.1em] sm:tracking-[0.14em] text-[#8FA4BA]/85 bg-[#0D1218]/45 px-3 py-1 rounded-md border border-[#1E2A38]/50 whitespace-nowrap">
-              <span className="hidden sm:inline">WASD / ARROWS · SPACE TO FIRE · ESC TO EXIT</span>
-              <span className="sm:hidden">KEYBOARD: WASD · SPACE · ESC</span>
-            </p>
-          </div>
+          {isTouchDevice ? (
+            <div className="flex flex-col gap-2">
+              <div className="flex items-end justify-between gap-4">
+                <div
+                  data-testid="touch-controls-left"
+                  className="pointer-events-auto flex items-center gap-2 select-none"
+                >
+                  <button
+                    type="button"
+                    aria-label="Rotate ship left"
+                    data-testid="touch-left"
+                    style={{ touchAction: 'none' }}
+                    {...bindTouchButton('left')}
+                    className="min-w-[52px] min-h-[52px] rounded-xl bg-[#0D1218]/65 backdrop-blur-sm border border-[#2A394C]/85 text-[#F2F6FA] text-lg font-bold active:bg-[#F59E0B]/25 active:border-[#F59E0B] select-none flex items-center justify-center cursor-pointer"
+                  >
+                    &#9664;
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="Rotate ship right"
+                    data-testid="touch-right"
+                    style={{ touchAction: 'none' }}
+                    {...bindTouchButton('right')}
+                    className="min-w-[52px] min-h-[52px] rounded-xl bg-[#0D1218]/65 backdrop-blur-sm border border-[#2A394C]/85 text-[#F2F6FA] text-lg font-bold active:bg-[#F59E0B]/25 active:border-[#F59E0B] select-none flex items-center justify-center cursor-pointer"
+                  >
+                    &#9654;
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="Thrust forward"
+                    data-testid="touch-thrust"
+                    style={{ touchAction: 'none' }}
+                    {...bindTouchButton('thrust')}
+                    className="min-w-[78px] min-h-[52px] px-3 rounded-xl bg-[#F59E0B]/18 backdrop-blur-sm border border-[#F59E0B]/55 text-[#FDE68A] font-mono text-[11px] font-semibold tracking-wider active:bg-[#F59E0B]/40 select-none flex items-center justify-center cursor-pointer"
+                  >
+                    THRUST
+                  </button>
+                </div>
+
+                <button
+                  type="button"
+                  aria-label="Fire laser"
+                  data-testid="touch-fire"
+                  style={{ touchAction: 'none' }}
+                  {...bindTouchButton('fire')}
+                  className="pointer-events-auto min-w-[68px] min-h-[68px] rounded-full bg-[#38BDF8]/18 backdrop-blur-sm border-2 border-[#38BDF8]/65 text-[#BAE6FD] font-mono text-xs font-semibold tracking-wider active:bg-[#38BDF8]/40 select-none flex items-center justify-center cursor-pointer"
+                >
+                  FIRE
+                </button>
+              </div>
+              <div className="flex justify-center">
+                <p className="font-mono text-[10px] tracking-[0.1em] text-[#8FA4BA]/85 bg-[#0D1218]/45 px-3 py-0.5 rounded-md border border-[#1E2A38]/50 whitespace-nowrap">
+                  TOUCH CONTROLS · TAP EXIT TO RETURN
+                </p>
+              </div>
+            </div>
+          ) : (
+            <div className="flex justify-center">
+              <p className="font-mono text-[10px] sm:text-[11px] tracking-[0.1em] sm:tracking-[0.14em] text-[#8FA4BA]/85 bg-[#0D1218]/45 px-3 py-1 rounded-md border border-[#1E2A38]/50 whitespace-nowrap">
+                WASD / ARROWS · SPACE TO FIRE · ESC TO EXIT
+              </p>
+            </div>
+          )}
         </div>
       )}
 

@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, type MutableRefObject } from 'react';
 import {
   createEmptyManualInput,
   createInitialSkirmishState,
@@ -36,6 +36,7 @@ interface SkirmishCanvasProps {
   onPilotModeChange: (mode: PilotMode) => void;
   playMode?: boolean;
   initialBestScore?: number;
+  touchInputRef?: MutableRefObject<ManualInput>;
   onExitPlayMode?: () => void;
   onHudStatsChange?: (stats: ArcadeHudStats) => void;
   onThrustChargeChange?: (charge: number) => void;
@@ -517,6 +518,7 @@ export function SkirmishCanvas({
   onPilotModeChange,
   playMode = false,
   initialBestScore = 0,
+  touchInputRef,
   onExitPlayMode,
   onHudStatsChange,
   onThrustChargeChange,
@@ -582,13 +584,16 @@ export function SkirmishCanvas({
       thrustChargeCallbackRef.current?.(0);
     } else if (!playMode && wasPlayMode) {
       manualInputRef.current = createEmptyManualInput();
+      if (touchInputRef?.current) {
+        touchInputRef.current = createEmptyManualInput();
+      }
       exitPlaySession(sim);
       lastReportedModeRef.current = 'auto';
       lastReportedHudKeyRef.current = '';
       lastReportedChargeRef.current = 0;
       thrustChargeCallbackRef.current?.(0);
     }
-  }, [playMode]);
+  }, [playMode, touchInputRef]);
 
   // Reflect explicit header/button mode toggles into simulation state
   useEffect(() => {
@@ -618,6 +623,9 @@ export function SkirmishCanvas({
 
     const clearHeldKeys = () => {
       manualInputRef.current = createEmptyManualInput();
+      if (touchInputRef?.current) {
+        touchInputRef.current = createEmptyManualInput();
+      }
     };
 
     const configureSize = () => {
@@ -701,7 +709,18 @@ export function SkirmishCanvas({
         lastTs = ts;
         const sim = stateRef.current;
         if (sim) {
-          stepSkirmishState(sim, dt, Math.random, manualInputRef.current);
+          const kb = manualInputRef.current;
+          const touch = touchInputRef?.current;
+          const combinedInput: ManualInput = touch
+            ? {
+                left: kb.left || touch.left,
+                right: kb.right || touch.right,
+                thrust: kb.thrust || touch.thrust,
+                brake: kb.brake || touch.brake,
+                fire: kb.fire || touch.fire,
+              }
+            : kb;
+          stepSkirmishState(sim, dt, Math.random, combinedInput);
           reportModeIfChanged(sim.mode);
           reportHudIfChanged(sim);
           renderSkirmish(ctx, sim);

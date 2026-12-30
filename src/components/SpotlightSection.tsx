@@ -58,7 +58,7 @@ export function SpotlightSection({ apps, onSelectApp }: SpotlightSectionProps) {
                 type="button"
                 onClick={() => onSelectApp(app)}
                 aria-label={`Inspect ${app.name}`}
-                className="block w-full text-left cursor-pointer"
+                className="block w-full text-left cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#F59E0B]"
               >
                 <AppArtwork app={app} className="w-full aspect-[16/9]" />
               </button>
@@ -69,8 +69,9 @@ export function SpotlightSection({ apps, onSelectApp }: SpotlightSectionProps) {
                     {app.category}
                   </span>
                   <span
-                    className={`inline-flex items-center px-2.5 py-0.5 text-[11px] font-mono font-medium rounded-full border border-current/30 bg-current/5 ${accentText}`}
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 text-[11px] font-mono font-medium rounded-full border border-current/30 bg-current/5 ${accentText}`}
                   >
+                    <span aria-hidden="true" className="w-1.5 h-1.5 rounded-full bg-current" />
                     {app.status}
                   </span>
                 </div>
@@ -79,7 +80,7 @@ export function SpotlightSection({ apps, onSelectApp }: SpotlightSectionProps) {
                   <button
                     type="button"
                     onClick={() => onSelectApp(app)}
-                    className="text-left hover:text-[#F59E0B] transition-colors cursor-pointer"
+                    className="text-left hover:text-[#F59E0B] transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F59E0B] rounded"
                   >
                     {app.name}
                   </button>
@@ -107,7 +108,7 @@ export function SpotlightSection({ apps, onSelectApp }: SpotlightSectionProps) {
                     href={href}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className={`inline-flex items-center gap-2 px-4 py-2.5 text-sm font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 ${buttonStyle}`}
+                    className={`inline-flex items-center gap-2 px-4 py-2.5 text-sm font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F59E0B] focus-visible:ring-offset-2 focus-visible:ring-offset-[#131B24] ${buttonStyle}`}
                   >
                     {ctaLabel}
                     <ExternalLink className="w-3.5 h-3.5" />
@@ -116,7 +117,7 @@ export function SpotlightSection({ apps, onSelectApp }: SpotlightSectionProps) {
                   <button
                     type="button"
                     onClick={() => onSelectApp(app)}
-                    className="inline-flex items-center gap-1 text-sm font-medium text-[#E8DFCE] hover:text-[#F59E0B] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                    className="inline-flex items-center gap-1 text-sm font-medium text-[#E8DFCE] hover:text-[#F59E0B] transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F59E0B] rounded px-1 py-0.5"
                   >
                     Details
                     <ArrowUpRight className="w-4 h-4" />

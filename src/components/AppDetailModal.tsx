@@ -1,5 +1,6 @@
 import { ExternalLink, Pencil, X } from 'lucide-react';
-import { useEffect } from 'react';
+import { useRef } from 'react';
+import { useDialogFocusTrap } from '../hooks/useDialogFocusTrap';
 import type { PortfolioApp } from '../types';
 import { GITHUB_PROFILE_URL, getLinkLabel } from '../utils/appCatalog';
 import { AppArtwork } from './AppArtwork';
@@ -11,19 +12,8 @@ interface AppDetailModalProps {
 }
 
 export function AppDetailModal({ app, onClose, onEdit }: AppDetailModalProps) {
-  useEffect(() => {
-    if (!app) return;
-    const handleKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
-    };
-    const previousOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
-    window.addEventListener('keydown', handleKey);
-    return () => {
-      document.body.style.overflow = previousOverflow;
-      window.removeEventListener('keydown', handleKey);
-    };
-  }, [app, onClose]);
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  useDialogFocusTrap(Boolean(app), dialogRef, onClose);
 
   if (!app) return null;
 
@@ -39,7 +29,9 @@ export function AppDetailModal({ app, onClose, onEdit }: AppDetailModalProps) {
       onClick={onClose}
     >
       <div
-        className="relative w-full max-w-2xl max-h-[90vh] overflow-y-auto bg-[#131B24] rounded-2xl border border-[#2A394C] shadow-2xl"
+        ref={dialogRef}
+        tabIndex={-1}
+        className="relative w-full max-w-2xl max-h-[90vh] overflow-y-auto bg-[#131B24] rounded-2xl border border-[#2A394C] shadow-2xl focus:outline-none"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="sticky top-0 z-10 flex items-center justify-between gap-4 px-6 py-4 bg-[#131B24]/95 backdrop-blur-sm border-b border-[#1F2C3B]">
@@ -50,7 +42,7 @@ export function AppDetailModal({ app, onClose, onEdit }: AppDetailModalProps) {
             type="button"
             onClick={onClose}
             aria-label="Close app details"
-            className="inline-flex items-center justify-center w-9 h-9 rounded-lg text-[#9BB0C5] hover:text-[#F2F6FA] hover:bg-[#1D2835] transition-colors shrink-0 cursor-pointer"
+            className="inline-flex items-center justify-center w-9 h-9 rounded-lg text-[#9BB0C5] hover:text-[#F2F6FA] hover:bg-[#1D2835] transition-colors shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F59E0B]"
           >
             <X className="w-5 h-5" />
           </button>
@@ -69,7 +61,7 @@ export function AppDetailModal({ app, onClose, onEdit }: AppDetailModalProps) {
             <button
               type="button"
               onClick={onEdit}
-              className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium text-[#E8DFCE] bg-[#1C2734] border border-[#2C3C4E] rounded-lg hover:border-[#F59E0B] transition-colors whitespace-nowrap shrink-0 self-start cursor-pointer"
+              className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium text-[#E8DFCE] bg-[#1C2734] border border-[#2C3C4E] rounded-lg hover:border-[#F59E0B] transition-colors whitespace-nowrap shrink-0 self-start cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F59E0B]"
             >
               <Pencil className="w-3.5 h-3.5" />
               Edit App

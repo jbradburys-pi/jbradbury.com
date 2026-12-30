@@ -4,18 +4,64 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>jbradbury.com — Indie Arcade &amp; AI Lab</title>
-    <meta name="description" content="Personal indie arcade and AI lab for jbradbury.com featuring Orbital Tow — Vector Thrust, Frostpine Dash, and Google AI Studio experiments." />
+    <meta name="description" content="Personal indie arcade and AI lab featuring a playable vector-thrust skirmish canvas, published games Orbital Tow and Frostpine Dash, and experiments built in Google AI Studio." />
     <meta property="og:title" content="jbradbury.com — Indie Arcade &amp; AI Lab" />
-    <meta property="og:description" content="Personal indie arcade and AI lab for jbradbury.com featuring Orbital Tow — Vector Thrust, Frostpine Dash, and Google AI Studio experiments." />
+    <meta property="og:description" content="Play the built-in vector-thrust skirmish arcade directly in your browser and explore J. Bradbury's published games, winter prototypes, and AI tools." />
     <meta property="og:type" content="website" />
-    <meta property="og:url" content="https://jbradbury.com" />
+    <meta property="og:url" content="https://jbradbury.com/" />
+    <meta property="og:site_name" content="jbradbury.com" />
+    <meta property="og:image" content="https://jbradbury.com/og-preview.jpg" />
+    <meta property="og:image:width" content="1376" />
+    <meta property="og:image:height" content="768" />
+    <meta property="og:image:alt" content="Wireframe amber thrust ship facing off against cyan saucer, emerald diamond, and rose tri-wing drones amid faceted asteroids" />
     <meta name="twitter:card" content="summary_large_image" />
-    <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%230D1218'/%3E%3Ccircle cx='16' cy='16' r='8' fill='none' stroke='%23F59E0B' stroke-width='2'/%3E%3Ccircle cx='16' cy='16' r='2.5' fill='%2338BDF8'/%3E%3C/svg%3E" />
+    <meta name="twitter:title" content="jbradbury.com — Indie Arcade &amp; AI Lab" />
+    <meta name="twitter:description" content="Play the built-in vector-thrust skirmish arcade directly in your browser and explore J. Bradbury's games, prototypes, and tools." />
+    <meta name="twitter:image" content="https://jbradbury.com/og-preview.jpg" />
+    <meta name="theme-color" content="#0D1218" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,600;12..96,700&family=IBM+Plex+Mono:wght@400;500&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@graph": [
+          {
+            "@type": "WebSite",
+            "name": "jbradbury.com",
+            "url": "https://jbradbury.com/",
+            "description": "Personal indie arcade and AI lab featuring a playable vector-thrust skirmish canvas, published games, prototypes, and tools."
+          },
+          {
+            "@type": "WebApplication",
+            "name": "jbradbury.com Vector-Thrust Skirmish",
+            "url": "https://jbradbury.com/",
+            "applicationCategory": "GameApplication",
+            "operatingSystem": "Web Browser",
+            "offers": {
+              "@type": "Offer",
+              "price": "0",
+              "priceCurrency": "USD"
+            }
+          }
+        ]
+      }
+    </script>
   </head>
   <body class="bg-[#0D1218] text-[#F2F6FA] antialiased selection:bg-[#F59E0B] selection:text-[#0D1218]">
+    <noscript>
+      <div style="padding:2rem;font-family:system-ui,sans-serif;color:#F2F6FA;background:#0D1218;max-width:42rem;margin:0 auto;">
+        <h1 style="margin:0 0 0.75rem;color:#F59E0B;">jbradbury.com — Indie Arcade &amp; AI Lab</h1>
+        <p style="margin:0 0 1rem;line-height:1.6;color:#C7D4E2;">
+          This interactive portfolio and playable vector-thrust skirmish arcade requires JavaScript to run.
+        </p>
+        <p style="margin:0;color:#9BB0C5;">
+          Browse source and releases at
+          <a href="https://github.com/jbradburys-pi" style="color:#38BDF8;">github.com/jbradburys-pi</a>.
+        </p>
+      </div>
+    </noscript>
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

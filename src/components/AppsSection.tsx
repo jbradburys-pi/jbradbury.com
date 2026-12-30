@@ -1,4 +1,5 @@
 import { ArrowUpRight, ExternalLink, Plus, Search, X } from 'lucide-react';
+import { useRef } from 'react';
 import type { FilterCategory, PortfolioApp } from '../types';
 import {
   FILTER_CATEGORIES,
@@ -6,6 +7,7 @@ import {
   countByCategory,
   getLinkLabel,
 } from '../utils/appCatalog';
+import { getNextTabIndex } from '../utils/uiHelpers';
 
 interface AppsSectionProps {
   allApps: PortfolioApp[];
@@ -27,6 +29,15 @@ function getStatusClass(status: string): string {
   return 'text-[#9BB0C5] border-[#3B4C61] bg-[#1A2532]';
 }
 
+function getStatusDotClass(status: string): string {
+  const s = status.trim().toLowerCase();
+  if (s === 'published') return 'bg-[#34D399]';
+  if (s === 'prototype') return 'bg-[#38BDF8]';
+  if (s === 'tool') return 'bg-[#C084FC]';
+  if (s === 'in progress') return 'bg-[#F59E0B]';
+  return 'bg-[#9BB0C5]';
+}
+
 export function AppsSection({
   allApps,
   filteredApps,
@@ -37,9 +48,20 @@ export function AppsSection({
   onSelectApp,
   onOpenAdd,
 }: AppsSectionProps) {
+  const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
+
   const resetFilters = () => {
     onCategoryChange('All');
     onQueryChange('');
+  };
+
+  const handleTabKeyDown = (event: React.KeyboardEvent<HTMLButtonElement>, index: number) => {
+    const nextIndex = getNextTabIndex(index, event.key, FILTER_CATEGORIES.length);
+    if (nextIndex === null) return;
+    event.preventDefault();
+    const nextCategory = FILTER_CATEGORIES[nextIndex];
+    onCategoryChange(nextCategory);
+    tabRefs.current[nextIndex]?.focus();
   };
 
   return (
@@ -47,10 +69,10 @@ export function AppsSection({
       <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 pb-7 border-b border-[#1E2A38]">
         <div>
           <h2 className="font-display text-3xl lg:text-4xl font-semibold tracking-[-0.02em] text-[#F2F6FA]">
-            Lab Catalog
+            The Workbench
           </h2>
           <p className="mt-1.5 text-[15px] text-[#9BB0C5]">
-            Browse games and tools driven directly from{' '}
+            Browse games, prototypes, and tools directly from{' '}
             <code className="font-mono text-[13px] text-[#E8DFCE]">src/data/apps.js</code>.
           </p>
         </div>
@@ -66,17 +88,22 @@ export function AppsSection({
           aria-label="Filter apps by category"
           className="flex flex-wrap items-center gap-2"
         >
-          {FILTER_CATEGORIES.map((category) => {
+          {FILTER_CATEGORIES.map((category, index) => {
             const active = activeCategory === category;
             const count = countByCategory(allApps, category);
             return (
               <button
                 key={category}
+                ref={(el) => {
+                  tabRefs.current[index] = el;
+                }}
                 role="tab"
                 type="button"
+                tabIndex={active ? 0 : -1}
                 aria-selected={active}
                 onClick={() => onCategoryChange(category)}
-                className={`inline-flex items-center gap-2 px-3.5 py-2 text-xs font-semibold rounded-full border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                onKeyDown={(e) => handleTabKeyDown(e, index)}
+                className={`inline-flex items-center gap-2 px-3.5 py-2 text-xs font-semibold rounded-full border transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F59E0B] focus-visible:ring-offset-2 focus-visible:ring-offset-[#0D1218] ${
                   active
                     ? 'bg-[#F59E0B] text-[#0D1218] border-[#F59E0B]'
                     : 'bg-[#131B24] text-[#C7D4E2] border-[#243040] hover:border-[#3A4D63] hover:text-[#F2F6FA]'
@@ -109,14 +136,14 @@ export function AppsSection({
             value={query}
             onChange={(e) => onQueryChange(e.target.value)}
             placeholder="Search apps or tags..."
-            className="w-full h-10 pl-9 pr-8 text-sm bg-[#131B24] border border-[#243040] rounded-lg text-[#F2F6FA] placeholder:text-[#6E8297] focus:border-[#F59E0B] focus:outline-none transition-colors"
+            className="w-full h-10 pl-9 pr-8 text-sm bg-[#131B24] border border-[#243040] rounded-lg text-[#F2F6FA] placeholder:text-[#6E8297] focus:border-[#F59E0B] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F59E0B] transition-colors"
           />
           {query && (
             <button
               type="button"
               onClick={() => onQueryChange('')}
               aria-label="Clear search query"
-              className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#7E93A9] hover:text-[#F2F6FA] cursor-pointer"
+              className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#7E93A9] hover:text-[#F2F6FA] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F59E0B] rounded"
             >
               <X className="w-4 h-4" />
             </button>
@@ -133,7 +160,7 @@ export function AppsSection({
             No projects in {activeCategory === 'All' ? 'this view' : activeCategory} yet
           </h3>
           <p className="mt-2 text-sm text-[#9BB0C5] max-w-md mx-auto">
-            Add new entries to <code className="font-mono text-[#E8DFCE]">src/data/apps.js</code> or use Manage Apps to publish them into this category.
+            Add new entries to <code className="font-mono text-[#E8DFCE]">src/data/apps.js</code> or use Edit Catalog to preview them locally in this category.
           </p>
           <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
             {(activeCategory !== 'All' || query) && (
@@ -177,10 +204,11 @@ export function AppsSection({
                     {app.category}
                   </span>
                   <span
-                    className={`inline-flex items-center px-2.5 py-0.5 text-[11px] font-mono font-medium rounded-full border ${getStatusClass(
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 text-[11px] font-mono font-medium rounded-full border ${getStatusClass(
                       app.status
                     )}`}
                   >
+                    <span aria-hidden="true" className={`w-1.5 h-1.5 rounded-full ${getStatusDotClass(app.status)}`} />
                     {app.status}
                   </span>
                 </div>
@@ -189,7 +217,7 @@ export function AppsSection({
                   <button
                     type="button"
                     onClick={() => onSelectApp(app)}
-                    className="text-left hover:text-[#F59E0B] transition-colors cursor-pointer"
+                    className="text-left hover:text-[#F59E0B] transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F59E0B] rounded"
                   >
                     {app.name}
                   </button>
@@ -217,7 +245,7 @@ export function AppsSection({
                     href={href}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1.5 text-sm font-semibold text-[#F59E0B] hover:text-[#FBBF24] transition-colors whitespace-nowrap shrink-0"
+                    className="inline-flex items-center gap-1.5 text-sm font-semibold text-[#F59E0B] hover:text-[#FBBF24] transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F59E0B] rounded"
                   >
                     {ctaLabel}
                     <ExternalLink className="w-3.5 h-3.5" />
@@ -226,7 +254,7 @@ export function AppsSection({
                   <button
                     type="button"
                     onClick={() => onSelectApp(app)}
-                    className="inline-flex items-center gap-1 text-sm font-medium text-[#C7D4E2] hover:text-[#F2F6FA] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                    className="inline-flex items-center gap-1 text-sm font-medium text-[#C7D4E2] hover:text-[#F2F6FA] transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F59E0B] rounded"
                   >
                     Details
                     <ArrowUpRight className="w-4 h-4" />

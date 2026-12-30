@@ -1,7 +1,8 @@
-import { Maximize2, Menu, X } from 'lucide-react';
-import { useState } from 'react';
+import { Menu, Play, SlidersHorizontal, Wrench, X } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
 import type { MusicTrack } from '../utils/musicTracks';
 import type { PilotMode } from '../utils/skirmishEngine';
+import { countActiveAudioControls } from '../utils/uiHelpers';
 
 interface HeaderProps {
   onOpenManage: () => void;
@@ -21,7 +22,7 @@ interface HeaderProps {
 
 const NAV_LINKS = [
   { href: '#spotlight', label: 'Spotlight' },
-  { href: '#catalog', label: 'Catalog' },
+  { href: '#catalog', label: 'The Workbench' },
   { href: '#hosting-drawer', label: 'Hosting' },
 ];
 
@@ -41,176 +42,266 @@ export function Header({
   onSelectTrack,
 }: HeaderProps) {
   const [menuOpen, setMenuOpen] = useState(false);
+  const [popoverOpen, setPopoverOpen] = useState(false);
+  const popoverContainerRef = useRef<HTMLDivElement | null>(null);
+  const popoverTriggerRef = useRef<HTMLButtonElement | null>(null);
   const isManual = pilotMode === 'manual';
   const hasTracks = musicTracks.length > 0;
+  const activeAudioCount = countActiveAudioControls(
+    fxEnabled,
+    sidEnabled,
+    musicEnabled,
+    hasTracks
+  );
+
+  useEffect(() => {
+    if (!popoverOpen) return;
+
+    const handlePointerDown = (event: PointerEvent) => {
+      const target = event.target as Node | null;
+      if (target && !popoverContainerRef.current?.contains(target)) {
+        setPopoverOpen(false);
+      }
+    };
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        setPopoverOpen(false);
+        popoverTriggerRef.current?.focus();
+      }
+    };
+
+    document.addEventListener('pointerdown', handlePointerDown);
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('pointerdown', handlePointerDown);
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [popoverOpen]);
 
   return (
     <header className="sticky top-0 z-40 bg-[#0D1218]/92 backdrop-blur-md border-b border-[#1E2A38]">
-      <div className="max-w-6xl mx-auto px-4 xl:px-6 h-16 flex items-center justify-between gap-3 xl:gap-6">
+      <div className="max-w-6xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
         <a
           href="#top"
-          className="font-display text-lg font-bold tracking-tight text-[#F2F6FA] whitespace-nowrap shrink-0 hover:text-[#F59E0B] transition-colors"
+          className="font-display text-lg font-bold tracking-tight text-[#F2F6FA] whitespace-nowrap shrink-0 hover:text-[#F59E0B] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F59E0B] rounded px-1 -ml-1 transition-colors"
         >
           jbradbury.com
         </a>
 
         <nav
           aria-label="Primary"
-          className="hidden lg:flex items-center gap-3.5 xl:gap-6 text-sm font-medium text-[#9BB0C5]"
+          className="hidden md:flex items-center gap-6 lg:gap-8 text-sm font-medium text-[#9BB0C5]"
         >
           {NAV_LINKS.map((link) => (
             <a
               key={link.href}
               href={link.href}
-              className="whitespace-nowrap shrink-0 hover:text-[#F2F6FA] underline-offset-4 hover:underline transition-colors"
+              className="whitespace-nowrap shrink-0 hover:text-[#F2F6FA] underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F59E0B] rounded px-1 py-0.5 transition-colors"
             >
               {link.label}
             </a>
           ))}
         </nav>
 
-        <div className="flex items-center gap-1.5 xl:gap-2 shrink-0">
-          <button
-            type="button"
-            onClick={onEnterPlayMode}
-            aria-label="Enter fullscreen arcade play mode"
-            title="Play fullscreen vector-thrust skirmish (ESC to exit)"
-            data-testid="play-toggle"
-            className="hidden lg:inline-flex items-center gap-1.5 px-2 py-1.5 font-mono text-[11px] font-semibold text-[#FDE68A] bg-[#F59E0B]/12 border border-[#F59E0B]/45 hover:bg-[#F59E0B]/20 hover:border-[#FBBF24] rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            <Maximize2 className="w-3 h-3" aria-hidden="true" />
-            PLAY
-          </button>
-
-          {fxEnabled && (
+        <div className="flex items-center gap-2.5 shrink-0">
+          <div ref={popoverContainerRef} className="relative hidden md:block">
             <button
+              ref={popoverTriggerRef}
               type="button"
-              onClick={onTogglePilotMode}
-              aria-pressed={isManual}
-              aria-label={`Ship control mode: ${isManual ? 'Manual pilot' : 'Autopilot'}. Press P or click to toggle.`}
-              title="Press P or use Arrow/WASD + Space to pilot"
-              data-testid="pilot-toggle"
-              className={`hidden lg:inline-flex items-center gap-1.5 px-2 py-1.5 font-mono text-[11px] font-medium rounded-md border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                isManual
-                  ? 'text-[#F59E0B] bg-[#F59E0B]/10 border-[#F59E0B]/45 hover:border-[#F59E0B]'
-                  : 'text-[#8FA4BA] bg-[#101720] border-[#1E2A38] hover:border-[#334457] hover:text-[#C7D4E2]'
+              onClick={() => setPopoverOpen((prev) => !prev)}
+              aria-expanded={popoverOpen}
+              aria-haspopup="dialog"
+              aria-controls="header-audio-fx-popover"
+              data-testid="audio-fx-trigger"
+              className={`inline-flex items-center gap-2 px-3 py-2 text-xs font-mono font-medium rounded-lg border transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F59E0B] ${
+                popoverOpen
+                  ? 'text-[#F2F6FA] bg-[#192431] border-[#F59E0B]/60'
+                  : 'text-[#C7D4E2] bg-[#121A23] border-[#243040] hover:border-[#3A4D63] hover:text-[#F2F6FA]'
               }`}
             >
+              <SlidersHorizontal className="w-3.5 h-3.5 text-[#9BB0C5]" aria-hidden="true" />
+              <span>Audio &amp; FX</span>
               <span
                 aria-hidden="true"
                 className={`w-1.5 h-1.5 rounded-full transition-colors ${
-                  isManual ? 'bg-[#F59E0B]' : 'bg-[#38BDF8]'
+                  activeAudioCount > 0 ? 'bg-[#34D399]' : 'bg-[#4C5F73]'
                 }`}
               />
-              {isManual ? 'PILOT' : 'AUTO'}
-            </button>
-          )}
-
-          <button
-            type="button"
-            onClick={onToggleFx}
-            aria-pressed={fxEnabled}
-            aria-label={`Toggle background arcade effects (currently ${fxEnabled ? 'on' : 'off'})`}
-            data-testid="fx-toggle"
-            className={`hidden lg:inline-flex items-center gap-1.5 px-2 xl:px-2.5 py-1.5 font-mono text-[11px] font-medium rounded-md border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-              fxEnabled
-                ? 'text-[#E8DFCE] bg-[#16202C] border-[#2E4054] hover:border-[#F59E0B]/70'
-                : 'text-[#8FA4BA] bg-[#101720] border-[#1E2A38] hover:border-[#334457] hover:text-[#C7D4E2]'
-            }`}
-          >
-            <span
-              aria-hidden="true"
-              className={`w-1.5 h-1.5 rounded-full transition-colors ${
-                fxEnabled ? 'bg-[#34D399]' : 'bg-[#4C5F73]'
-              }`}
-            />
-            FX {fxEnabled ? 'ON' : 'OFF'}
-          </button>
-
-          <button
-            type="button"
-            onClick={onToggleSid}
-            aria-pressed={sidEnabled}
-            aria-label={`Toggle C64 SID background music (currently ${sidEnabled ? 'on' : 'off'})`}
-            title="Procedural C64 SID Web Audio soundtrack (faster tempo in PILOT mode)"
-            data-testid="sid-toggle"
-            className={`hidden lg:inline-flex items-center gap-1.5 px-2 xl:px-2.5 py-1.5 font-mono text-[11px] font-medium rounded-md border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-              sidEnabled
-                ? 'text-[#7DD3FC] bg-[#38BDF8]/10 border-[#38BDF8]/45 hover:border-[#38BDF8]'
-                : 'text-[#8FA4BA] bg-[#101720] border-[#1E2A38] hover:border-[#334457] hover:text-[#C7D4E2]'
-            }`}
-          >
-            <span
-              aria-hidden="true"
-              className={`w-1.5 h-1.5 rounded-full transition-colors ${
-                sidEnabled ? 'bg-[#38BDF8]' : 'bg-[#4C5F73]'
-              }`}
-            />
-            SID: {sidEnabled ? 'ON' : 'OFF'}
-          </button>
-
-          <div className="hidden lg:inline-flex items-center gap-1 shrink-0">
-            <button
-              type="button"
-              onClick={onToggleMusic}
-              disabled={!hasTracks}
-              aria-pressed={musicEnabled && hasTracks}
-              aria-label={
-                hasTracks
-                  ? `Toggle MP3 music playback (currently ${musicEnabled ? 'on' : 'off'})`
-                  : 'No MP3 music tracks available'
-              }
-              title={hasTracks ? 'Toggle MP3 soundtrack playback' : 'Add .mp3 files to src/audio/tracks/'}
-              data-testid="music-toggle"
-              className={`inline-flex items-center gap-1.5 px-2 py-1.5 font-mono text-[11px] font-medium rounded-md border transition-colors whitespace-nowrap shrink-0 ${
-                !hasTracks
-                  ? 'text-[#5C7084] bg-[#0F151D] border-[#1B2633] cursor-not-allowed opacity-70'
-                  : musicEnabled
-                  ? 'text-[#FDE68A] bg-[#F59E0B]/12 border-[#F59E0B]/45 hover:border-[#FBBF24] cursor-pointer'
-                  : 'text-[#8FA4BA] bg-[#101720] border-[#1E2A38] hover:border-[#334457] hover:text-[#C7D4E2] cursor-pointer'
-              }`}
-            >
-              <span
-                aria-hidden="true"
-                className={`w-1.5 h-1.5 rounded-full transition-colors ${
-                  musicEnabled && hasTracks ? 'bg-[#FBBF24]' : 'bg-[#4C5F73]'
-                }`}
-              />
-              Music {musicEnabled && hasTracks ? 'ON' : 'OFF'}
             </button>
 
-            <select
-              aria-label="Select MP3 music track"
-              data-testid="music-select"
-              value={hasTracks ? selectedTrackId : ''}
-              disabled={!hasTracks}
-              onChange={(event) => onSelectTrack(event.target.value)}
-              className={`max-w-[104px] xl:max-w-[148px] px-1.5 xl:px-2 py-1.5 font-mono text-[11px] rounded-md border transition-colors truncate focus:outline-none focus:ring-1 focus:ring-[#F59E0B]/60 ${
-                !hasTracks
-                  ? 'text-[#5C7084] bg-[#0F151D] border-[#1B2633] cursor-not-allowed opacity-70'
-                  : 'text-[#C7D4E2] bg-[#101720] border-[#1E2A38] hover:border-[#334457] cursor-pointer'
-              }`}
-            >
-              {hasTracks ? (
-                musicTracks.map((track) => (
-                  <option key={track.id} value={track.id} className="bg-[#0D1218] text-[#F2F6FA]">
-                    {track.label}
-                  </option>
-                ))
-              ) : (
-                <option value="" className="bg-[#0D1218] text-[#8FA4BA]">
-                  No tracks
-                </option>
-              )}
-            </select>
+            {popoverOpen && (
+              <div
+                id="header-audio-fx-popover"
+                role="dialog"
+                aria-label="Audio, FX, and catalog settings"
+                data-testid="audio-fx-popover"
+                className="absolute right-0 top-[calc(100%+10px)] w-80 rounded-xl bg-[#111922] border border-[#2A394C] shadow-2xl p-4 flex flex-col gap-3 z-50"
+              >
+                <div className="flex items-center justify-between border-b border-[#1E2A38] pb-2.5">
+                  <span className="font-mono text-[11px] uppercase tracking-[0.14em] text-[#8FA4BA]">
+                    Arcade &amp; Audio
+                  </span>
+                  <span className="font-mono text-[11px] text-[#34D399]">
+                    {activeAudioCount} active
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={onToggleFx}
+                    aria-pressed={fxEnabled}
+                    data-testid="fx-toggle"
+                    className={`inline-flex items-center justify-between gap-2 px-3 py-2 font-mono text-[11px] font-medium rounded-lg border transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F59E0B] ${
+                      fxEnabled
+                        ? 'text-[#E8DFCE] bg-[#16202C] border-[#34D399]/50'
+                        : 'text-[#8FA4BA] bg-[#0D1218] border-[#1E2A38] hover:border-[#334457]'
+                    }`}
+                  >
+                    <span>FX</span>
+                    <span className={fxEnabled ? 'text-[#34D399]' : 'text-[#6E8297]'}>
+                      {fxEnabled ? 'ON' : 'OFF'}
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={onTogglePilotMode}
+                    disabled={!fxEnabled}
+                    aria-pressed={isManual}
+                    title="Press P or use Arrow/WASD + Space to pilot"
+                    data-testid="pilot-toggle"
+                    className={`inline-flex items-center justify-between gap-2 px-3 py-2 font-mono text-[11px] font-medium rounded-lg border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F59E0B] ${
+                      !fxEnabled
+                        ? 'text-[#5C7084] bg-[#0D1218] border-[#1B2633] cursor-not-allowed opacity-65'
+                        : isManual
+                        ? 'text-[#F59E0B] bg-[#F59E0B]/10 border-[#F59E0B]/50 cursor-pointer'
+                        : 'text-[#C7D4E2] bg-[#0D1218] border-[#1E2A38] hover:border-[#334457] cursor-pointer'
+                    }`}
+                  >
+                    <span>Ship</span>
+                    <span className={!fxEnabled ? 'text-[#5C7084]' : isManual ? 'text-[#F59E0B]' : 'text-[#38BDF8]'}>
+                      {isManual ? 'PILOT' : 'AUTO'}
+                    </span>
+                  </button>
+                </div>
+
+                <div className="flex flex-col gap-2 pt-1 border-t border-[#1E2A38]">
+                  <button
+                    type="button"
+                    onClick={onToggleSid}
+                    aria-pressed={sidEnabled}
+                    data-testid="sid-toggle"
+                    className={`inline-flex items-center justify-between px-3 py-2 font-mono text-[11px] font-medium rounded-lg border transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F59E0B] ${
+                      sidEnabled
+                        ? 'text-[#7DD3FC] bg-[#38BDF8]/10 border-[#38BDF8]/50'
+                        : 'text-[#8FA4BA] bg-[#0D1218] border-[#1E2A38] hover:border-[#334457] hover:text-[#C7D4E2]'
+                    }`}
+                  >
+                    <span className="inline-flex items-center gap-2">
+                      <span
+                        aria-hidden="true"
+                        className={`w-1.5 h-1.5 rounded-full ${
+                          sidEnabled ? 'bg-[#38BDF8]' : 'bg-[#4C5F73]'
+                        }`}
+                      />
+                      SID Chiptune
+                    </span>
+                    <span className={sidEnabled ? 'text-[#38BDF8]' : 'text-[#6E8297]'}>
+                      {sidEnabled ? 'ON' : 'OFF'}
+                    </span>
+                  </button>
+
+                  <div className="flex flex-col gap-1.5">
+                    <button
+                      type="button"
+                      onClick={onToggleMusic}
+                      disabled={!hasTracks}
+                      aria-pressed={musicEnabled && hasTracks}
+                      data-testid="music-toggle"
+                      className={`inline-flex items-center justify-between px-3 py-2 font-mono text-[11px] font-medium rounded-lg border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F59E0B] ${
+                        !hasTracks
+                          ? 'text-[#5C7084] bg-[#0F151D] border-[#1B2633] cursor-not-allowed opacity-70'
+                          : musicEnabled
+                          ? 'text-[#FDE68A] bg-[#F59E0B]/12 border-[#F59E0B]/50 cursor-pointer'
+                          : 'text-[#8FA4BA] bg-[#0D1218] border-[#1E2A38] hover:border-[#334457] hover:text-[#C7D4E2] cursor-pointer'
+                      }`}
+                    >
+                      <span className="inline-flex items-center gap-2">
+                        <span
+                          aria-hidden="true"
+                          className={`w-1.5 h-1.5 rounded-full ${
+                            musicEnabled && hasTracks ? 'bg-[#FBBF24]' : 'bg-[#4C5F73]'
+                          }`}
+                        />
+                        MP3 Soundtrack
+                      </span>
+                      <span className={musicEnabled && hasTracks ? 'text-[#FBBF24]' : 'text-[#6E8297]'}>
+                        {musicEnabled && hasTracks ? 'ON' : 'OFF'}
+                      </span>
+                    </button>
+
+                    <label htmlFor="header-music-select" className="sr-only">
+                      Select MP3 music track
+                    </label>
+                    <select
+                      id="header-music-select"
+                      aria-label="Select MP3 music track"
+                      data-testid="music-select"
+                      value={hasTracks ? selectedTrackId : ''}
+                      disabled={!hasTracks}
+                      onChange={(event) => onSelectTrack(event.target.value)}
+                      className={`w-full px-2.5 py-2 font-mono text-[11px] rounded-lg border transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[#F59E0B] ${
+                        !hasTracks
+                          ? 'text-[#5C7084] bg-[#0F151D] border-[#1B2633] cursor-not-allowed opacity-70'
+                          : 'text-[#C7D4E2] bg-[#0D1218] border-[#243040] hover:border-[#3A4D63] cursor-pointer'
+                      }`}
+                    >
+                      {hasTracks ? (
+                        musicTracks.map((track) => (
+                          <option key={track.id} value={track.id} className="bg-[#0D1218] text-[#F2F6FA]">
+                            {track.label}
+                          </option>
+                        ))
+                      ) : (
+                        <option value="" className="bg-[#0D1218] text-[#8FA4BA]">
+                          No tracks
+                        </option>
+                      )}
+                    </select>
+                  </div>
+                </div>
+
+                <div className="pt-2 border-t border-[#1E2A38] flex items-center justify-between">
+                  <span className="text-[11px] text-[#7E93A9]">Owner tools</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPopoverOpen(false);
+                      onOpenManage();
+                    }}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-[#E8DFCE] hover:text-[#F59E0B] rounded-md transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F59E0B]"
+                  >
+                    <Wrench className="w-3.5 h-3.5" aria-hidden="true" />
+                    Edit Catalog
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
 
           <button
             type="button"
-            onClick={onOpenManage}
-            className="hidden lg:inline-flex items-center justify-center px-3 xl:px-4 py-2 text-sm font-semibold text-[#0D1218] bg-[#F59E0B] rounded-lg hover:bg-[#FBBF24] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            onClick={onEnterPlayMode}
+            aria-label="Play fullscreen Skirmish arcade game"
+            title="Play fullscreen vector-thrust skirmish (ESC to exit)"
+            data-testid="play-toggle"
+            className="hidden md:inline-flex items-center gap-2 px-4 py-2 text-sm font-semibold text-[#0D1218] bg-[#F59E0B] rounded-lg hover:bg-[#FBBF24] transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FDE68A] focus-visible:ring-offset-2 focus-visible:ring-offset-[#0D1218]"
           >
-            Manage Apps
+            <Play className="w-3.5 h-3.5 fill-current" aria-hidden="true" />
+            Play Skirmish
           </button>
 
           <button
@@ -218,7 +309,7 @@ export function Header({
             onClick={() => setMenuOpen((prev) => !prev)}
             aria-label={menuOpen ? 'Close navigation menu' : 'Open navigation menu'}
             aria-expanded={menuOpen}
-            className="lg:hidden inline-flex items-center justify-center w-10 h-10 rounded-lg text-[#F2F6FA] hover:bg-[#19232E] transition-colors cursor-pointer"
+            className="md:hidden inline-flex items-center justify-center w-11 h-11 rounded-lg text-[#F2F6FA] hover:bg-[#19232E] transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F59E0B]"
           >
             {menuOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
           </button>
@@ -226,18 +317,8 @@ export function Header({
       </div>
 
       {menuOpen && (
-        <div className="lg:hidden border-t border-[#1E2A38] bg-[#111922]">
-          <nav aria-label="Mobile" className="max-w-6xl mx-auto px-6 py-4 flex flex-col gap-1">
-            {NAV_LINKS.map((link) => (
-              <a
-                key={link.href}
-                href={link.href}
-                onClick={() => setMenuOpen(false)}
-                className="py-2.5 text-base font-medium text-[#F2F6FA] hover:text-[#F59E0B] transition-colors"
-              >
-                {link.label}
-              </a>
-            ))}
+        <div className="md:hidden border-t border-[#1E2A38] bg-[#111922]">
+          <nav aria-label="Mobile" className="max-w-6xl mx-auto px-5 py-4 flex flex-col gap-1">
             <button
               type="button"
               onClick={() => {
@@ -245,97 +326,120 @@ export function Header({
                 onEnterPlayMode();
               }}
               data-testid="play-toggle-mobile"
-              className="mt-1 inline-flex items-center justify-between py-2.5 text-sm font-mono text-[#FDE68A] hover:text-[#FBBF24] border-t border-[#1E2A38] cursor-pointer"
+              className="mb-2 min-h-[44px] w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-semibold text-[#0D1218] bg-[#F59E0B] rounded-lg hover:bg-[#FBBF24] transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FDE68A]"
             >
-              <span>Fullscreen Play</span>
-              <Maximize2 className="w-3.5 h-3.5 text-[#F59E0B]" aria-hidden="true" />
+              <Play className="w-4 h-4 fill-current" aria-hidden="true" />
+              Play Skirmish
             </button>
-            <button
-              type="button"
-              onClick={onToggleFx}
-              aria-pressed={fxEnabled}
-              className="inline-flex items-center justify-between py-2.5 text-sm font-mono text-[#C7D4E2] hover:text-[#F2F6FA] cursor-pointer"
-            >
-              <span>Background FX</span>
-              <span className={fxEnabled ? 'text-[#34D399]' : 'text-[#8FA4BA]'}>
-                {fxEnabled ? 'ON' : 'OFF'}
-              </span>
-            </button>
-            <button
-              type="button"
-              onClick={onToggleSid}
-              aria-pressed={sidEnabled}
-              className="inline-flex items-center justify-between py-2.5 text-sm font-mono text-[#C7D4E2] hover:text-[#F2F6FA] cursor-pointer"
-            >
-              <span>SID Music</span>
-              <span className={sidEnabled ? 'text-[#38BDF8]' : 'text-[#8FA4BA]'}>
-                {sidEnabled ? 'ON' : 'OFF'}
-              </span>
-            </button>
-            <div className="py-2 flex flex-col gap-2">
+
+            {NAV_LINKS.map((link) => (
+              <a
+                key={link.href}
+                href={link.href}
+                onClick={() => setMenuOpen(false)}
+                className="min-h-[44px] flex items-center text-base font-medium text-[#F2F6FA] hover:text-[#F59E0B] transition-colors rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F59E0B]"
+              >
+                {link.label}
+              </a>
+            ))}
+
+            <div className="mt-2 pt-3 border-t border-[#1E2A38] flex flex-col gap-1">
+              <p className="font-mono text-[10px] uppercase tracking-[0.14em] text-[#7E93A9] mb-1">
+                Audio &amp; FX
+              </p>
+
               <button
                 type="button"
-                onClick={onToggleMusic}
-                disabled={!hasTracks}
-                aria-pressed={musicEnabled && hasTracks}
-                className={`inline-flex items-center justify-between py-0.5 text-sm font-mono ${
-                  !hasTracks
-                    ? 'text-[#5C7084] cursor-not-allowed'
-                    : 'text-[#C7D4E2] hover:text-[#F2F6FA] cursor-pointer'
-                }`}
+                onClick={onToggleFx}
+                aria-pressed={fxEnabled}
+                className="min-h-[44px] inline-flex items-center justify-between text-sm font-mono text-[#C7D4E2] hover:text-[#F2F6FA] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F59E0B] rounded"
               >
-                <span>MP3 Music</span>
-                <span className={musicEnabled && hasTracks ? 'text-[#FBBF24]' : 'text-[#8FA4BA]'}>
-                  {musicEnabled && hasTracks ? 'ON' : 'OFF'}
+                <span>Background FX</span>
+                <span className={fxEnabled ? 'text-[#34D399]' : 'text-[#8FA4BA]'}>
+                  {fxEnabled ? 'ON' : 'OFF'}
                 </span>
               </button>
-              <select
-                aria-label="Select MP3 music track (mobile)"
-                data-testid="music-select-mobile"
-                value={hasTracks ? selectedTrackId : ''}
-                disabled={!hasTracks}
-                onChange={(event) => onSelectTrack(event.target.value)}
-                className={`w-full px-2.5 py-2 font-mono text-xs rounded-md border focus:outline-none focus:ring-1 focus:ring-[#F59E0B]/60 ${
-                  !hasTracks
-                    ? 'text-[#5C7084] bg-[#0F151D] border-[#1B2633] cursor-not-allowed'
-                    : 'text-[#F2F6FA] bg-[#0D1218] border-[#263445] cursor-pointer'
-                }`}
+
+              {fxEnabled && (
+                <button
+                  type="button"
+                  onClick={onTogglePilotMode}
+                  aria-pressed={isManual}
+                  className="min-h-[44px] inline-flex items-center justify-between text-sm font-mono text-[#C7D4E2] hover:text-[#F2F6FA] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F59E0B] rounded"
+                >
+                  <span>Ship Control</span>
+                  <span className={isManual ? 'text-[#F59E0B]' : 'text-[#38BDF8]'}>
+                    {isManual ? 'PILOT' : 'AUTO'}
+                  </span>
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={onToggleSid}
+                aria-pressed={sidEnabled}
+                className="min-h-[44px] inline-flex items-center justify-between text-sm font-mono text-[#C7D4E2] hover:text-[#F2F6FA] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F59E0B] rounded"
               >
-                {hasTracks ? (
-                  musicTracks.map((track) => (
-                    <option key={track.id} value={track.id} className="bg-[#0D1218] text-[#F2F6FA]">
-                      {track.label}
+                <span>SID Music</span>
+                <span className={sidEnabled ? 'text-[#38BDF8]' : 'text-[#8FA4BA]'}>
+                  {sidEnabled ? 'ON' : 'OFF'}
+                </span>
+              </button>
+
+              <div className="py-1 flex flex-col gap-2">
+                <button
+                  type="button"
+                  onClick={onToggleMusic}
+                  disabled={!hasTracks}
+                  aria-pressed={musicEnabled && hasTracks}
+                  className={`min-h-[44px] inline-flex items-center justify-between text-sm font-mono focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F59E0B] rounded ${
+                    !hasTracks
+                      ? 'text-[#5C7084] cursor-not-allowed'
+                      : 'text-[#C7D4E2] hover:text-[#F2F6FA] cursor-pointer'
+                  }`}
+                >
+                  <span>MP3 Soundtrack</span>
+                  <span className={musicEnabled && hasTracks ? 'text-[#FBBF24]' : 'text-[#8FA4BA]'}>
+                    {musicEnabled && hasTracks ? 'ON' : 'OFF'}
+                  </span>
+                </button>
+                <select
+                  aria-label="Select MP3 music track (mobile)"
+                  data-testid="music-select-mobile"
+                  value={hasTracks ? selectedTrackId : ''}
+                  disabled={!hasTracks}
+                  onChange={(event) => onSelectTrack(event.target.value)}
+                  className={`w-full min-h-[44px] px-3 py-2 font-mono text-xs rounded-lg border focus:outline-none focus-visible:ring-2 focus-visible:ring-[#F59E0B] ${
+                    !hasTracks
+                      ? 'text-[#5C7084] bg-[#0F151D] border-[#1B2633] cursor-not-allowed'
+                      : 'text-[#F2F6FA] bg-[#0D1218] border-[#263445] cursor-pointer'
+                  }`}
+                >
+                  {hasTracks ? (
+                    musicTracks.map((track) => (
+                      <option key={track.id} value={track.id} className="bg-[#0D1218] text-[#F2F6FA]">
+                        {track.label}
+                      </option>
+                    ))
+                  ) : (
+                    <option value="" className="bg-[#0D1218] text-[#8FA4BA]">
+                      No tracks
                     </option>
-                  ))
-                ) : (
-                  <option value="" className="bg-[#0D1218] text-[#8FA4BA]">
-                    No tracks
-                  </option>
-                )}
-              </select>
+                  )}
+                </select>
+              </div>
             </div>
-            {fxEnabled && (
-              <button
-                type="button"
-                onClick={onTogglePilotMode}
-                aria-pressed={isManual}
-                className="inline-flex items-center justify-between py-2.5 text-sm font-mono text-[#C7D4E2] hover:text-[#F2F6FA] cursor-pointer"
-              >
-                <span>Ship Control</span>
-                <span className={isManual ? 'text-[#F59E0B]' : 'text-[#38BDF8]'}>
-                  {isManual ? 'PILOT' : 'AUTO'}
-                </span>
-              </button>
-            )}
+
             <button
               type="button"
               onClick={() => {
                 setMenuOpen(false);
                 onOpenManage();
               }}
-              className="mt-2 w-full py-2.5 px-4 text-sm font-semibold text-[#0D1218] bg-[#F59E0B] rounded-lg hover:bg-[#FBBF24] transition-colors cursor-pointer"
+              className="mt-3 pt-3 border-t border-[#1E2A38] min-h-[44px] inline-flex items-center justify-center gap-2 text-sm font-medium text-[#C7D4E2] hover:text-[#F59E0B] transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F59E0B] rounded"
             >
-              Manage Apps
+              <Wrench className="w-4 h-4" aria-hidden="true" />
+              Edit Catalog
             </button>
           </nav>
         </div>
