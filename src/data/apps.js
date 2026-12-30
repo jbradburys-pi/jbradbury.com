@@ -163,4 +163,28 @@ export const apps = [
     description: "An isolated two-AI recursive conversation studio powered by server-side Gemini API calls.",
     link: "https://aistudio.google.com/apps/f8a4e08e-8e88-4201-bd35-db8c0edce491?showPreview=true&showAssistant=true",
   },
+  {
+    name: "TriView 270",
+    category: "AI & Creative Tools",
+    status: "Tool",
+    tags: ["Street View", "Panorama", "Maps"],
+    description: "Seamless 3-panel 270° panoramic Google Street View rig synchronized with an interactive Street View coverage map.",
+    link: "https://aistudio.google.com/apps/b73ff375-92d3-4eab-8d67-23566acfa310?showPreview=true&showAssistant=true",
+  },
+  {
+    name: "CardForge AI",
+    category: "AI & Creative Tools",
+    status: "Tool",
+    tags: ["SVG", "Canvas", "Gemini & Gemma"],
+    description: "Free AI-powered greeting and trading card creator generating crisp SVG vector and procedural canvas artwork with text-only Gemini and Gemma models.",
+    link: "https://aistudio.google.com/apps/3738ddab-6e4a-4b8f-83e9-558b12ba3c61?showPreview=true&showAssistant=true",
+  },
+  {
+    name: "LineForge Studio",
+    category: "AI & Creative Tools",
+    status: "Tool",
+    tags: ["Line Art", "SVG", "Browser"],
+    description: "Convert photos into crisp line art, pencil sketches, and scalable SVG vectors locally in your browser.",
+    link: "https://aistudio.google.com/apps/757976f9-063a-41f5-b00c-500a5960490d?showPreview=true&showAssistant=true",
+  },
 ];
