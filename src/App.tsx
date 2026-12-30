@@ -27,6 +27,14 @@ import {
   readStoredFxPreference,
   type PilotMode,
 } from './utils/skirmishEngine';
+import {
+  MUSIC_DEFAULT_VOLUME,
+  MUSIC_ENABLED_STORAGE_KEY,
+  MUSIC_TRACK_STORAGE_KEY,
+  buildTracksFromGlob,
+  readStoredMusicEnabled,
+  resolveSelectedTrackId,
+} from './utils/musicTracks';
 
 const LEGACY_KEYS = [
   'jbradbury_apps_catalog_v1',
@@ -37,6 +45,13 @@ const STORAGE_KEY = 'jbradbury_apps_v4';
 
 const SOURCE_APPS = normalizeApps(sourceApps);
 const SOURCE_SIGNATURE = getCatalogSignature(SOURCE_APPS);
+
+const TRACK_MODULES = import.meta.glob('./audio/tracks/*.mp3', {
+  eager: true,
+  query: '?url',
+  import: 'default',
+}) as Record<string, string>;
+const MUSIC_TRACKS = buildTracksFromGlob(TRACK_MODULES);
 
 function loadInitialApps(): PortfolioApp[] {
   try {
@@ -81,12 +96,38 @@ function loadInitialSidEnabled(): boolean {
   }
 }
 
+function loadInitialMusicEnabled(): boolean {
+  if (MUSIC_TRACKS.length === 0) return false;
+  try {
+    return readStoredMusicEnabled(window.localStorage.getItem(MUSIC_ENABLED_STORAGE_KEY));
+  } catch {
+    return false;
+  }
+}
+
+function loadInitialTrackId(): string {
+  try {
+    return resolveSelectedTrackId(
+      window.localStorage.getItem(MUSIC_TRACK_STORAGE_KEY),
+      MUSIC_TRACKS
+    );
+  } catch {
+    return resolveSelectedTrackId(null, MUSIC_TRACKS);
+  }
+}
+
 export default function App() {
   const [apps, setApps] = useState<PortfolioApp[]>(loadInitialApps);
   const [fxEnabled, setFxEnabled] = useState<boolean>(loadInitialFxEnabled);
   const [sidEnabled, setSidEnabled] = useState<boolean>(loadInitialSidEnabled);
+  const [musicEnabled, setMusicEnabled] = useState<boolean>(loadInitialMusicEnabled);
+  const [selectedTrackId, setSelectedTrackId] = useState<string>(loadInitialTrackId);
   const [pilotMode, setPilotMode] = useState<PilotMode>('auto');
   const sidEngineRef = useRef<ReturnType<typeof createSidMusicEngine> | null>(null);
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const activeAudioUrlRef = useRef<string>('');
+  const musicEnabledRef = useRef<boolean>(musicEnabled);
+  const selectedTrackIdRef = useRef<string>(selectedTrackId);
   const [activeCategory, setActiveCategory] = useState<FilterCategory>('All');
   const [query, setQuery] = useState('');
   const [selectedIndex, setSelectedIndex] = useState<number | null>(null);
@@ -168,6 +209,81 @@ export default function App() {
     };
   }, [sidEnabled]);
 
+  // Keep latest MP3 music state accessible to visibilitychange listener
+  useEffect(() => {
+    musicEnabledRef.current = musicEnabled;
+  }, [musicEnabled]);
+
+  useEffect(() => {
+    selectedTrackIdRef.current = selectedTrackId;
+  }, [selectedTrackId]);
+
+  // Single lightweight HTMLAudioElement (preload="none", loop=true, gentle volume)
+  useEffect(() => {
+    const audio = new Audio();
+    audio.preload = 'none';
+    audio.loop = true;
+    audio.volume = MUSIC_DEFAULT_VOLUME;
+    audioRef.current = audio;
+
+    const handleVisibility = () => {
+      if (document.hidden) {
+        audio.pause();
+      } else if (musicEnabledRef.current && MUSIC_TRACKS.length > 0) {
+        const track = MUSIC_TRACKS.find((t) => t.id === selectedTrackIdRef.current) ?? MUSIC_TRACKS[0];
+        if (track && activeAudioUrlRef.current !== track.url) {
+          activeAudioUrlRef.current = track.url;
+          audio.src = track.url;
+        }
+        audio.play().catch(() => {
+          // Ignore autoplay restrictions until user gesture.
+        });
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibility);
+
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibility);
+      audio.pause();
+      audio.removeAttribute('src');
+      audio.load();
+      audioRef.current = null;
+      activeAudioUrlRef.current = '';
+    };
+  }, []);
+
+  // If returning visitor saved Music: ON, unlock only on first user gesture (never autoplay)
+  useEffect(() => {
+    if (!musicEnabled || MUSIC_TRACKS.length === 0) return;
+    const unlock = (event: Event) => {
+      const target = event.target as HTMLElement | null;
+      if (target?.closest?.('[data-testid="music-toggle"], [data-testid="music-select"], [data-testid="music-select-mobile"]')) {
+        return;
+      }
+      const audio = audioRef.current;
+      if (!audio || document.hidden || !musicEnabledRef.current) return;
+      const track = MUSIC_TRACKS.find((t) => t.id === selectedTrackIdRef.current) ?? MUSIC_TRACKS[0];
+      if (!track) return;
+      if (activeAudioUrlRef.current !== track.url) {
+        activeAudioUrlRef.current = track.url;
+        audio.src = track.url;
+      }
+      if (audio.paused) {
+        audio.play().catch(() => {});
+      }
+    };
+
+    const audio = audioRef.current;
+    if (audio && !audio.paused) return;
+
+    window.addEventListener('pointerdown', unlock, { once: true, passive: true });
+    window.addEventListener('keydown', unlock, { once: true, passive: true });
+    return () => {
+      window.removeEventListener('pointerdown', unlock);
+      window.removeEventListener('keydown', unlock);
+    };
+  }, [musicEnabled]);
+
   const handleToggleFx = () => {
     setFxEnabled((prev) => {
       const next = !prev;
@@ -194,6 +310,56 @@ export default function App() {
       }
       return next;
     });
+  };
+
+  const handleToggleMusic = () => {
+    if (MUSIC_TRACKS.length === 0) return;
+    setMusicEnabled((prev) => {
+      const next = !prev;
+      const audio = audioRef.current;
+      if (audio) {
+        if (next && !document.hidden) {
+          const track =
+            MUSIC_TRACKS.find((t) => t.id === selectedTrackIdRef.current) ?? MUSIC_TRACKS[0];
+          if (track) {
+            if (activeAudioUrlRef.current !== track.url) {
+              activeAudioUrlRef.current = track.url;
+              audio.src = track.url;
+            }
+            audio.play().catch(() => {});
+          }
+        } else {
+          audio.pause();
+        }
+      }
+      try {
+        window.localStorage.setItem(MUSIC_ENABLED_STORAGE_KEY, next ? 'on' : 'off');
+      } catch {
+        // Ignore storage errors.
+      }
+      return next;
+    });
+  };
+
+  const handleSelectTrack = (trackId: string) => {
+    const resolvedId = resolveSelectedTrackId(trackId, MUSIC_TRACKS);
+    if (!resolvedId) return;
+    setSelectedTrackId(resolvedId);
+    try {
+      window.localStorage.setItem(MUSIC_TRACK_STORAGE_KEY, resolvedId);
+    } catch {
+      // Ignore storage errors.
+    }
+    const audio = audioRef.current;
+    if (audio && musicEnabledRef.current && !document.hidden) {
+      const track = MUSIC_TRACKS.find((t) => t.id === resolvedId);
+      if (track) {
+        activeAudioUrlRef.current = track.url;
+        audio.src = track.url;
+        audio.currentTime = 0;
+        audio.play().catch(() => {});
+      }
+    }
   };
 
   const handleTogglePilotMode = () => {
@@ -277,6 +443,11 @@ export default function App() {
         onTogglePilotMode={handleTogglePilotMode}
         sidEnabled={sidEnabled}
         onToggleSid={handleToggleSid}
+        musicTracks={MUSIC_TRACKS}
+        musicEnabled={musicEnabled}
+        selectedTrackId={selectedTrackId}
+        onToggleMusic={handleToggleMusic}
+        onSelectTrack={handleSelectTrack}
       />
 
       <main className="relative z-10 flex-1">
