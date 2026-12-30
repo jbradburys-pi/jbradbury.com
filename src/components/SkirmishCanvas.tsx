@@ -1,18 +1,27 @@
 import { useEffect, useRef } from 'react';
 import {
+  createEmptyManualInput,
   createInitialSkirmishState,
   getDpr,
+  isEditableElement,
+  isScrollKey,
+  mapKeyToControl,
   resizeSkirmishState,
   stepSkirmishState,
   type Drone,
+  type ManualInput,
+  type PilotMode,
   type PlayerShip,
   type Projectile,
   type SkirmishState,
   type Spark,
+  type WireframeShard,
 } from '../utils/skirmishEngine';
 
 interface SkirmishCanvasProps {
   enabled: boolean;
+  pilotMode: PilotMode;
+  onPilotModeChange: (mode: PilotMode) => void;
 }
 
 const PALETTE = {
@@ -91,6 +100,36 @@ function drawSparks(ctx: CanvasRenderingContext2D, sparks: Spark[]): void {
       ctx.lineTo(s.x - s.vx * 0.045, s.y - s.vy * 0.045);
       ctx.stroke();
     }
+  }
+}
+
+function drawShards(ctx: CanvasRenderingContext2D, shards: WireframeShard[]): void {
+  ctx.lineCap = 'round';
+  for (const sh of shards) {
+    const ratio = Math.max(0, sh.life / sh.maxLife);
+    const rgb =
+      sh.color === 'gold'
+        ? PALETTE.gold
+        : sh.color === 'emerald'
+        ? PALETTE.emerald
+        : PALETTE.cyan;
+    const half = sh.length * 0.5;
+    const dx = Math.cos(sh.angle) * half;
+    const dy = Math.sin(sh.angle) * half;
+
+    ctx.strokeStyle = rgba(rgb, ratio * 0.22);
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.moveTo(sh.x - dx, sh.y - dy);
+    ctx.lineTo(sh.x + dx, sh.y + dy);
+    ctx.stroke();
+
+    ctx.strokeStyle = rgba(rgb, ratio * 0.85);
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.moveTo(sh.x - dx, sh.y - dy);
+    ctx.lineTo(sh.x + dx, sh.y + dy);
+    ctx.stroke();
   }
 }
 
@@ -196,24 +235,29 @@ function drawDrone(
   const scaleX = drone.phase === 'warp' ? 1 + drone.warpProgress * 0.8 : 1;
   const scaleY = drone.phase === 'warp' ? Math.max(0.12, 1 - drone.warpProgress * 0.85) : 1;
 
-  // Telegraphed faint aim guide line before firing
-  if (drone.phase === 'telegraph') {
-    const pulse = 1 - Math.max(0, drone.phaseTimer / Math.max(0.1, drone.telegraphDuration));
+  // Telegraphed faint aim guide line before firing (AUTO telegraph & PILOT skirmish telegraph)
+  const isTelegraphing =
+    drone.phase === 'telegraph' || (drone.phase === 'skirmish' && drone.skirmishTelegraph > 0);
+  if (isTelegraphing) {
+    const pulse =
+      drone.phase === 'telegraph'
+        ? 1 - Math.max(0, drone.phaseTimer / Math.max(0.1, drone.telegraphDuration))
+        : 1 - Math.max(0, drone.skirmishTelegraph / Math.max(0.1, drone.skirmishTelegraphMax));
     ctx.save();
-    ctx.strokeStyle = rgba(rgb, 0.12 + pulse * 0.18);
+    ctx.strokeStyle = rgba(rgb, 0.12 + pulse * 0.2);
     ctx.lineWidth = 1;
     ctx.setLineDash([4, 6]);
     const angle = Math.atan2(player.y - drone.y, player.x - drone.x);
     ctx.beginPath();
     ctx.moveTo(drone.x + Math.cos(angle) * (drone.radius + 4), drone.y + Math.sin(angle) * (drone.radius + 4));
-    ctx.lineTo(drone.x + Math.cos(angle) * 64, drone.y + Math.sin(angle) * 64);
+    ctx.lineTo(drone.x + Math.cos(angle) * (drone.phase === 'skirmish' ? 76 : 64), drone.y + Math.sin(angle) * (drone.phase === 'skirmish' ? 76 : 64));
     ctx.stroke();
     ctx.setLineDash([]);
 
     // Charging halo ring
     const ringRadius = drone.radius + 6 + (1 - pulse) * 8;
-    ctx.strokeStyle = rgba(rgb, 0.22 + pulse * 0.3);
-    ctx.lineWidth = 1.2;
+    ctx.strokeStyle = rgba(rgb, 0.22 + pulse * 0.32);
+    ctx.lineWidth = 1.25;
     ctx.beginPath();
     ctx.arc(drone.x, drone.y, ringRadius, 0, Math.PI * 2);
     ctx.stroke();
@@ -295,6 +339,7 @@ function renderSkirmish(ctx: CanvasRenderingContext2D, state: SkirmishState): vo
   drawMarginMarks(ctx, state.width, state.height);
   drawStars(ctx, state);
   drawSparks(ctx, state.sparks);
+  drawShards(ctx, state.shards);
   drawProjectiles(ctx, state.projectiles);
   for (const drone of state.drones) {
     drawDrone(ctx, drone, state.player, state.time);
@@ -302,15 +347,46 @@ function renderSkirmish(ctx: CanvasRenderingContext2D, state: SkirmishState): vo
   drawPlayerShip(ctx, state.player, state.time);
 }
 
-export function SkirmishCanvas({ enabled }: SkirmishCanvasProps) {
+export function SkirmishCanvas({
+  enabled,
+  pilotMode,
+  onPilotModeChange,
+}: SkirmishCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const stateRef = useRef<SkirmishState | null>(null);
+  const manualInputRef = useRef<ManualInput>(createEmptyManualInput());
+  const modeCallbackRef = useRef(onPilotModeChange);
+  const lastReportedModeRef = useRef<PilotMode>(pilotMode);
+
+  useEffect(() => {
+    modeCallbackRef.current = onPilotModeChange;
+  }, [onPilotModeChange]);
+
+  // Reflect explicit header/button mode toggles into simulation state
+  useEffect(() => {
+    lastReportedModeRef.current = pilotMode;
+    const sim = stateRef.current;
+    if (!sim) return;
+    if (sim.mode !== pilotMode) {
+      sim.mode = pilotMode;
+      sim.manualIdleTimer = 0;
+      if (pilotMode === 'manual') {
+        sim.player.fireCooldown = 0;
+      } else {
+        manualInputRef.current = createEmptyManualInput();
+      }
+    }
+  }, [pilotMode]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
     const ctx = canvas.getContext('2d', { alpha: true });
     if (!ctx) return;
+
+    const clearHeldKeys = () => {
+      manualInputRef.current = createEmptyManualInput();
+    };
 
     const configureSize = () => {
       const width = window.innerWidth;
@@ -324,6 +400,7 @@ export function SkirmishCanvas({ enabled }: SkirmishCanvasProps) {
 
       if (!stateRef.current) {
         stateRef.current = createInitialSkirmishState(width, height);
+        stateRef.current.mode = pilotMode;
       } else {
         resizeSkirmishState(stateRef.current, width, height);
       }
@@ -332,7 +409,10 @@ export function SkirmishCanvas({ enabled }: SkirmishCanvasProps) {
     configureSize();
 
     if (!enabled) {
+      clearHeldKeys();
       if (stateRef.current) {
+        stateRef.current.mode = 'auto';
+        stateRef.current.manualIdleTimer = 0;
         ctx.clearRect(0, 0, stateRef.current.width, stateRef.current.height);
       }
       return;
@@ -341,6 +421,14 @@ export function SkirmishCanvas({ enabled }: SkirmishCanvasProps) {
     let rafId = 0;
     let lastTs = 0;
     let resizeTimer = 0;
+    lastReportedModeRef.current = stateRef.current?.mode ?? 'auto';
+
+    const reportModeIfChanged = (mode: PilotMode) => {
+      if (mode !== lastReportedModeRef.current) {
+        lastReportedModeRef.current = mode;
+        modeCallbackRef.current(mode);
+      }
+    };
 
     const startLoop = () => {
       if (rafId || document.hidden) return;
@@ -354,7 +442,8 @@ export function SkirmishCanvas({ enabled }: SkirmishCanvasProps) {
         lastTs = ts;
         const sim = stateRef.current;
         if (sim) {
-          stepSkirmishState(sim, dt);
+          stepSkirmishState(sim, dt, Math.random, manualInputRef.current);
+          reportModeIfChanged(sim.mode);
           renderSkirmish(ctx, sim);
         }
         rafId = window.requestAnimationFrame(tick);
@@ -370,8 +459,61 @@ export function SkirmishCanvas({ enabled }: SkirmishCanvasProps) {
       lastTs = 0;
     };
 
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (document.hidden) return;
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      if (
+        isEditableElement(document.activeElement as HTMLElement | null) ||
+        isEditableElement(e.target as HTMLElement | null)
+      ) {
+        return;
+      }
+
+      const action = mapKeyToControl(e.code, e.key);
+      if (!action) return;
+
+      const sim = stateRef.current;
+      if (!sim) return;
+
+      if (action === 'togglePilot') {
+        if (e.repeat) return;
+        const nextMode: PilotMode = sim.mode === 'manual' ? 'auto' : 'manual';
+        sim.mode = nextMode;
+        sim.manualIdleTimer = 0;
+        if (nextMode === 'manual') {
+          sim.player.fireCooldown = 0;
+        } else {
+          clearHeldKeys();
+        }
+        reportModeIfChanged(nextMode);
+        return;
+      }
+
+      // Only prevent browser scrolling for Arrows/Space once Manual Pilot mode is active
+      if (sim.mode === 'manual' && isScrollKey(e.code, e.key)) {
+        e.preventDefault();
+      }
+
+      // Any flight key immediately enters Manual Pilot mode
+      if (sim.mode !== 'manual') {
+        sim.mode = 'manual';
+        sim.manualIdleTimer = 0;
+        sim.player.fireCooldown = 0;
+        reportModeIfChanged('manual');
+      }
+
+      manualInputRef.current[action] = true;
+    };
+
+    const handleKeyUp = (e: KeyboardEvent) => {
+      const action = mapKeyToControl(e.code, e.key);
+      if (!action || action === 'togglePilot') return;
+      manualInputRef.current[action] = false;
+    };
+
     const handleVisibilityChange = () => {
       if (document.hidden) {
+        clearHeldKeys();
         stopLoop();
       } else {
         startLoop();
@@ -393,12 +535,19 @@ export function SkirmishCanvas({ enabled }: SkirmishCanvasProps) {
     }
     startLoop();
 
+    window.addEventListener('keydown', handleKeyDown, { passive: false });
+    window.addEventListener('keyup', handleKeyUp);
+    window.addEventListener('blur', clearHeldKeys);
     document.addEventListener('visibilitychange', handleVisibilityChange);
     window.addEventListener('resize', handleResize);
 
     return () => {
       stopLoop();
+      clearHeldKeys();
       window.clearTimeout(resizeTimer);
+      window.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener('keyup', handleKeyUp);
+      window.removeEventListener('blur', clearHeldKeys);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
       window.removeEventListener('resize', handleResize);
     };
@@ -410,6 +559,7 @@ export function SkirmishCanvas({ enabled }: SkirmishCanvasProps) {
       aria-hidden="true"
       data-testid="skirmish-canvas"
       data-fx-enabled={enabled ? 'true' : 'false'}
+      data-pilot-mode={enabled ? pilotMode : 'auto'}
       className="fixed inset-0 pointer-events-none z-0 opacity-90"
     />
   );

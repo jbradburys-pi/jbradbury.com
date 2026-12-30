@@ -1,10 +1,13 @@
 import { Menu, X } from 'lucide-react';
 import { useState } from 'react';
+import type { PilotMode } from '../utils/skirmishEngine';
 
 interface HeaderProps {
   onOpenManage: () => void;
   fxEnabled: boolean;
   onToggleFx: () => void;
+  pilotMode: PilotMode;
+  onTogglePilotMode: () => void;
 }
 
 const NAV_LINKS = [
@@ -13,8 +16,15 @@ const NAV_LINKS = [
   { href: '#hosting-drawer', label: 'Hosting' },
 ];
 
-export function Header({ onOpenManage, fxEnabled, onToggleFx }: HeaderProps) {
+export function Header({
+  onOpenManage,
+  fxEnabled,
+  onToggleFx,
+  pilotMode,
+  onTogglePilotMode,
+}: HeaderProps) {
   const [menuOpen, setMenuOpen] = useState(false);
+  const isManual = pilotMode === 'manual';
 
   return (
     <header className="sticky top-0 z-40 bg-[#0D1218]/92 backdrop-blur-md border-b border-[#1E2A38]">
@@ -41,7 +51,31 @@ export function Header({ onOpenManage, fxEnabled, onToggleFx }: HeaderProps) {
           ))}
         </nav>
 
-        <div className="flex items-center gap-2.5 shrink-0">
+        <div className="flex items-center gap-2 shrink-0">
+          {fxEnabled && (
+            <button
+              type="button"
+              onClick={onTogglePilotMode}
+              aria-pressed={isManual}
+              aria-label={`Ship control mode: ${isManual ? 'Manual pilot' : 'Autopilot'}. Press P or click to toggle.`}
+              title="Press P or use Arrow/WASD + Space to pilot"
+              data-testid="pilot-toggle"
+              className={`hidden sm:inline-flex items-center gap-1.5 px-2 py-1.5 font-mono text-[11px] font-medium rounded-md border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                isManual
+                  ? 'text-[#F59E0B] bg-[#F59E0B]/10 border-[#F59E0B]/45 hover:border-[#F59E0B]'
+                  : 'text-[#8FA4BA] bg-[#101720] border-[#1E2A38] hover:border-[#334457] hover:text-[#C7D4E2]'
+              }`}
+            >
+              <span
+                aria-hidden="true"
+                className={`w-1.5 h-1.5 rounded-full transition-colors ${
+                  isManual ? 'bg-[#F59E0B]' : 'bg-[#38BDF8]'
+                }`}
+              />
+              {isManual ? 'PILOT' : 'AUTO'}
+            </button>
+          )}
+
           <button
             type="button"
             onClick={onToggleFx}
@@ -107,6 +141,19 @@ export function Header({ onOpenManage, fxEnabled, onToggleFx }: HeaderProps) {
                 {fxEnabled ? 'ON' : 'OFF'}
               </span>
             </button>
+            {fxEnabled && (
+              <button
+                type="button"
+                onClick={onTogglePilotMode}
+                aria-pressed={isManual}
+                className="inline-flex items-center justify-between py-2.5 text-sm font-mono text-[#C7D4E2] hover:text-[#F2F6FA] cursor-pointer"
+              >
+                <span>Ship Control</span>
+                <span className={isManual ? 'text-[#F59E0B]' : 'text-[#38BDF8]'}>
+                  {isManual ? 'PILOT' : 'AUTO'}
+                </span>
+              </button>
+            )}
             <button
               type="button"
               onClick={() => {

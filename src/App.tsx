@@ -17,7 +17,11 @@ import {
   getSpotlightApps,
   normalizeApps,
 } from './utils/appCatalog';
-import { FX_STORAGE_KEY, readStoredFxPreference } from './utils/skirmishEngine';
+import {
+  FX_STORAGE_KEY,
+  readStoredFxPreference,
+  type PilotMode,
+} from './utils/skirmishEngine';
 
 const LEGACY_KEYS = [
   'jbradbury_apps_catalog_v1',
@@ -67,6 +71,7 @@ function loadInitialFxEnabled(): boolean {
 export default function App() {
   const [apps, setApps] = useState<PortfolioApp[]>(loadInitialApps);
   const [fxEnabled, setFxEnabled] = useState<boolean>(loadInitialFxEnabled);
+  const [pilotMode, setPilotMode] = useState<PilotMode>('auto');
   const [activeCategory, setActiveCategory] = useState<FilterCategory>('All');
   const [query, setQuery] = useState('');
   const [selectedIndex, setSelectedIndex] = useState<number | null>(null);
@@ -105,6 +110,9 @@ export default function App() {
   const handleToggleFx = () => {
     setFxEnabled((prev) => {
       const next = !prev;
+      if (!next) {
+        setPilotMode('auto');
+      }
       try {
         window.localStorage.setItem(FX_STORAGE_KEY, next ? 'on' : 'off');
       } catch {
@@ -112,6 +120,10 @@ export default function App() {
       }
       return next;
     });
+  };
+
+  const handleTogglePilotMode = () => {
+    setPilotMode((prev) => (prev === 'manual' ? 'auto' : 'manual'));
   };
 
   const spotlightApps = useMemo(() => getSpotlightApps(apps), [apps]);
@@ -177,12 +189,18 @@ export default function App() {
 
   return (
     <div className="relative min-h-screen flex flex-col text-[#F2F6FA]">
-      <SkirmishCanvas enabled={fxEnabled} />
+      <SkirmishCanvas
+        enabled={fxEnabled}
+        pilotMode={pilotMode}
+        onPilotModeChange={setPilotMode}
+      />
 
       <Header
         onOpenManage={openManageList}
         fxEnabled={fxEnabled}
         onToggleFx={handleToggleFx}
+        pilotMode={pilotMode}
+        onTogglePilotMode={handleTogglePilotMode}
       />
 
       <main className="relative z-10 flex-1">
