@@ -1,4 +1,4 @@
-import { Menu, X } from 'lucide-react';
+import { Maximize2, Menu, X } from 'lucide-react';
 import { useState } from 'react';
 import type { MusicTrack } from '../utils/musicTracks';
 import type { PilotMode } from '../utils/skirmishEngine';
@@ -9,6 +9,7 @@ interface HeaderProps {
   onToggleFx: () => void;
   pilotMode: PilotMode;
   onTogglePilotMode: () => void;
+  onEnterPlayMode: () => void;
   sidEnabled: boolean;
   onToggleSid: () => void;
   musicTracks: MusicTrack[];
@@ -30,6 +31,7 @@ export function Header({
   onToggleFx,
   pilotMode,
   onTogglePilotMode,
+  onEnterPlayMode,
   sidEnabled,
   onToggleSid,
   musicTracks,
@@ -44,7 +46,7 @@ export function Header({
 
   return (
     <header className="sticky top-0 z-40 bg-[#0D1218]/92 backdrop-blur-md border-b border-[#1E2A38]">
-      <div className="max-w-6xl mx-auto px-6 h-16 flex items-center justify-between gap-6">
+      <div className="max-w-6xl mx-auto px-4 xl:px-6 h-16 flex items-center justify-between gap-3 xl:gap-6">
         <a
           href="#top"
           className="font-display text-lg font-bold tracking-tight text-[#F2F6FA] whitespace-nowrap shrink-0 hover:text-[#F59E0B] transition-colors"
@@ -54,7 +56,7 @@ export function Header({
 
         <nav
           aria-label="Primary"
-          className="hidden lg:flex items-center gap-4 xl:gap-7 text-sm font-medium text-[#9BB0C5]"
+          className="hidden lg:flex items-center gap-3.5 xl:gap-6 text-sm font-medium text-[#9BB0C5]"
         >
           {NAV_LINKS.map((link) => (
             <a
@@ -68,6 +70,18 @@ export function Header({
         </nav>
 
         <div className="flex items-center gap-1.5 xl:gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={onEnterPlayMode}
+            aria-label="Enter fullscreen arcade play mode"
+            title="Play fullscreen vector-thrust skirmish (ESC to exit)"
+            data-testid="play-toggle"
+            className="hidden lg:inline-flex items-center gap-1.5 px-2 py-1.5 font-mono text-[11px] font-semibold text-[#FDE68A] bg-[#F59E0B]/12 border border-[#F59E0B]/45 hover:bg-[#F59E0B]/20 hover:border-[#FBBF24] rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <Maximize2 className="w-3 h-3" aria-hidden="true" />
+            PLAY
+          </button>
+
           {fxEnabled && (
             <button
               type="button"
@@ -171,7 +185,7 @@ export function Header({
               value={hasTracks ? selectedTrackId : ''}
               disabled={!hasTracks}
               onChange={(event) => onSelectTrack(event.target.value)}
-              className={`max-w-[126px] xl:max-w-[152px] px-2 py-1.5 font-mono text-[11px] rounded-md border transition-colors truncate focus:outline-none focus:ring-1 focus:ring-[#F59E0B]/60 ${
+              className={`max-w-[104px] xl:max-w-[148px] px-1.5 xl:px-2 py-1.5 font-mono text-[11px] rounded-md border transition-colors truncate focus:outline-none focus:ring-1 focus:ring-[#F59E0B]/60 ${
                 !hasTracks
                   ? 'text-[#5C7084] bg-[#0F151D] border-[#1B2633] cursor-not-allowed opacity-70'
                   : 'text-[#C7D4E2] bg-[#101720] border-[#1E2A38] hover:border-[#334457] cursor-pointer'
@@ -226,9 +240,21 @@ export function Header({
             ))}
             <button
               type="button"
+              onClick={() => {
+                setMenuOpen(false);
+                onEnterPlayMode();
+              }}
+              data-testid="play-toggle-mobile"
+              className="mt-1 inline-flex items-center justify-between py-2.5 text-sm font-mono text-[#FDE68A] hover:text-[#FBBF24] border-t border-[#1E2A38] cursor-pointer"
+            >
+              <span>Fullscreen Play</span>
+              <Maximize2 className="w-3.5 h-3.5 text-[#F59E0B]" aria-hidden="true" />
+            </button>
+            <button
+              type="button"
               onClick={onToggleFx}
               aria-pressed={fxEnabled}
-              className="mt-1 inline-flex items-center justify-between py-2.5 text-sm font-mono text-[#C7D4E2] hover:text-[#F2F6FA] border-t border-[#1E2A38] cursor-pointer"
+              className="inline-flex items-center justify-between py-2.5 text-sm font-mono text-[#C7D4E2] hover:text-[#F2F6FA] cursor-pointer"
             >
               <span>Background FX</span>
               <span className={fxEnabled ? 'text-[#34D399]' : 'text-[#8FA4BA]'}>

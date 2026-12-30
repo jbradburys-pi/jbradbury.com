@@ -5,16 +5,27 @@ import {
   clampDt,
   createEmptyManualInput,
   createInitialSkirmishState,
+  exitPlaySession,
   getDpr,
   getEffectiveFxDefault,
+  getEnemyScoreValue,
   getPatrolAnchors,
+  getThrustRampFactor,
+  getWaveClearBonus,
+  getWaveComposition,
   isEditableElement,
   isScrollKey,
   mapKeyToControl,
+  readStoredBestScore,
   readStoredFxPreference,
+  resetArcadeStats,
   resizeSkirmishState,
+  resolveCircleBounce,
+  spawnArchetypeDrone,
   spawnDroneWave,
+  startPlaySession,
   stepSkirmishState,
+  stepThrustCharge,
 } from './skirmishEngine';
 
 function createSeededRng(seed = 42): () => number {
@@ -281,4 +292,218 @@ test('destroying a drone in PILOT mode triggers wireframe shatter shards and res
   assert.equal(state.drones.length, countBefore);
   assert.equal(state.respawnTimers.length, 0);
 });
+
+test('progressive thrust charge ramps over ~1.25s, decays cleanly, and scales accel and top speed', () => {
+  assert.ok(Math.abs(getThrustRampFactor(0) - 0.45) < 1e-6);
+  assert.ok(Math.abs(getThrustRampFactor(1) - 1.75) < 1e-6);
+  assert.ok(getThrustRampFactor(0.5) > getThrustRampFactor(0));
+  assert.ok(getThrustRampFactor(0.5) < getThrustRampFactor(1));
+
+  // Ramp up to 1.0 over 1.25s
+  let charge = 0;
+  for (let i = 0; i < 25; i += 1) {
+    charge = stepThrustCharge(charge, true, 0.05);
+  }
+  assert.equal(charge, 1);
+
+  // Decay quickly to 0 over ~0.32s
+  for (let i = 0; i < 7; i += 1) {
+    charge = stepThrustCharge(charge, false, 0.05);
+  }
+  assert.equal(charge, 0);
+
+  // Verify initial tap produces gentler delta-v than full spool
+  const rng = createSeededRng(202);
+  const cold = createInitialSkirmishState(1440, 900, rng);
+  cold.mode = 'manual';
+  cold.player.vx = 0;
+  cold.player.vy = 0;
+  cold.player.angle = 0;
+  cold.player.thrustCharge = 0;
+
+  const hot = createInitialSkirmishState(1440, 900, rng);
+  hot.mode = 'manual';
+  hot.player.vx = 0;
+  hot.player.vy = 0;
+  hot.player.angle = 0;
+  hot.player.thrustCharge = 1;
+
+  const thrustInput = createEmptyManualInput();
+  thrustInput.thrust = true;
+  stepSkirmishState(cold, 0.05, rng, thrustInput);
+  stepSkirmishState(hot, 0.05, rng, thrustInput);
+  assert.ok(hot.player.vx > cold.player.vx * 2.5);
+
+  // Sustained thrust builds past base 235 px/s cap toward 350 px/s
+  for (let i = 0; i < 50; i += 1) {
+    hot.player.x = 720;
+    hot.player.y = 450;
+    stepSkirmishState(hot, 0.05, rng, thrustInput);
+  }
+  assert.equal(hot.player.thrustCharge, 1);
+  assert.ok(Math.hypot(hot.player.vx, hot.player.vy) > 300);
+});
+
+test('fullscreenPlay prevents 5s idle revert, tracks tiered score/bestScore, and resets on exit', () => {
+  const rng = createSeededRng(303);
+  const state = createInitialSkirmishState(1440, 900, rng);
+  startPlaySession(state, 350, rng);
+  assert.equal(state.fullscreenPlay, true);
+  assert.equal(state.bestScore, 350);
+  assert.equal(state.wave, 1);
+  assert.equal(state.waveBannerText, 'WAVE 1');
+
+  // Idle for 7 seconds — must remain in manual mode during fullscreen play
+  const idle = createEmptyManualInput();
+  for (let i = 0; i < 140; i += 1) {
+    stepSkirmishState(state, 0.05, rng, idle);
+  }
+  assert.equal(state.mode, 'manual');
+
+  // Clear Wave 1 (3 scouts @ 100 = 300) + wave clear bonus (150) = 450 -> beats 350 bestScore
+  while (state.drones.length > 0) {
+    const target = state.drones[0];
+    target.phase = 'skirmish';
+    target.hp = 1;
+    target.x = 600;
+    target.y = 400;
+    target.vx = 0;
+    target.vy = 0;
+    state.projectiles.push({
+      id: state.nextId++,
+      owner: 'player',
+      x: 600,
+      y: 400,
+      vx: 0,
+      vy: 0,
+      life: 1,
+      maxLife: 1,
+      accent: 'amber',
+    });
+    // Ensure asteroids do not sit over test target
+    for (const ast of state.asteroids) {
+      ast.x = 120;
+      ast.y = 120;
+    }
+    stepSkirmishState(state, 0.04, rng, idle);
+  }
+
+  assert.equal(state.destroyedCount, 3);
+  assert.equal(state.wavePhase, 'breather');
+  assert.equal(state.score, 300 + getWaveClearBonus(1));
+  assert.equal(state.bestScore, 300 + getWaveClearBonus(1));
+  assert.equal(state.waveBannerText, 'WAVE 1 CLEAR');
+
+  // Advance past breather into Wave 2
+  for (let i = 0; i < 40; i += 1) {
+    stepSkirmishState(state, 0.05, rng, idle);
+  }
+  assert.equal(state.wave, 2);
+  assert.equal(state.wavePhase, 'active');
+  assert.equal(state.waveBannerText, 'WAVE 2');
+
+  // Exiting play resets active run score while preserving bestScore
+  const savedBest = state.bestScore;
+  exitPlaySession(state, rng);
+  assert.equal(state.fullscreenPlay, false);
+  assert.equal(state.mode, 'auto');
+  assert.equal(state.score, 0);
+  assert.equal(state.destroyedCount, 0);
+  assert.equal(state.wave, 1);
+  assert.equal(state.bestScore, savedBest);
+
+  resetArcadeStats(state);
+  assert.equal(state.score, 0);
+});
+
+test('indestructible asteroids spawn with clearance, deflect player shots, and bounce ship cleanly', () => {
+  const rng = createSeededRng(404);
+  const state = createInitialSkirmishState(1440, 900, rng);
+  startPlaySession(state, 0, rng);
+  assert.equal(state.asteroids.length, SKIRMISH_LIMITS.playAsteroidsDesktop);
+
+  for (const ast of state.asteroids) {
+    const d = Math.hypot(ast.x - state.player.x, ast.y - state.player.y);
+    assert.ok(d >= SKIRMISH_LIMITS.asteroidClearance + ast.radius - 1);
+    assert.ok(ast.vertices.length >= 7 && ast.vertices.length <= 10);
+  }
+
+  // Test solid bounce reflection helper
+  const bounce = resolveCircleBounce(100, 100, 150, 0, 12, 128, 100, 0, 0, 24, 0.8, 0.9);
+  assert.equal(bounce.collided, true);
+  assert.ok(bounce.x < 128 - 36);
+  assert.ok(bounce.vx < 0);
+
+  // Player laser bolt sparks against asteroid and disappears without destroying it
+  const rock = state.asteroids[0];
+  rock.x = 700;
+  rock.y = 450;
+  rock.vx = 0;
+  rock.vy = 0;
+  rock.hitFlash = 0;
+  state.player.x = 200;
+  state.player.y = 200;
+  state.projectiles.push({
+    id: state.nextId++,
+    owner: 'player',
+    x: 700,
+    y: 450,
+    vx: 100,
+    vy: 0,
+    life: 1,
+    maxLife: 1,
+    accent: 'amber',
+  });
+  stepSkirmishState(state, 0.04, rng, createEmptyManualInput());
+  assert.equal(state.asteroids.length, SKIRMISH_LIMITS.playAsteroidsDesktop);
+  assert.ok(rock.hitFlash > 0);
+  assert.equal(state.projectiles.filter((p) => p.owner === 'player').length, 0);
+
+  // Screen-edge wrapping keeps asteroids circulating
+  rock.x = -rock.radius - 20;
+  rock.vx = -20;
+  stepSkirmishState(state, 0.04, rng, createEmptyManualInput());
+  assert.ok(rock.x > state.width * 0.8);
+});
+
+test('escalating wave compositions, dreadnought spread volleys, tiered scores, and best score parsing work', () => {
+  assert.equal(readStoredBestScore(null), 0);
+  assert.equal(readStoredBestScore('-12'), 0);
+  assert.equal(readStoredBestScore('abc'), 0);
+  assert.equal(readStoredBestScore('1250'), 1250);
+
+  assert.equal(getEnemyScoreValue('scout'), 100);
+  assert.equal(getEnemyScoreValue('interceptor'), 250);
+  assert.equal(getEnemyScoreValue('dreadnought'), 500);
+
+  const w1 = getWaveComposition(1);
+  const w2 = getWaveComposition(2);
+  const w3 = getWaveComposition(3);
+  assert.ok(w1.every((t) => t === 'scout'));
+  assert.ok(w2.includes('interceptor') && w2.length > w1.length);
+  assert.ok(w3.includes('dreadnought') && w3.length > w2.length);
+
+  // Confirm Dreadnought fires a 3-way spread plasma volley when telegraph finishes
+  const rng = createSeededRng(505);
+  const state = createInitialSkirmishState(1440, 900, rng);
+  startPlaySession(state, 0, rng);
+  state.drones = [];
+  state.projectiles = [];
+  state.asteroids = [];
+  spawnArchetypeDrone(state, 'dreadnought', rng);
+  const dread = state.drones[0];
+  assert.equal(dread.archetype, 'dreadnought');
+  assert.equal(dread.shape, 'tridrone');
+  assert.equal(dread.maxHp, 4);
+
+  dread.phase = 'skirmish';
+  dread.x = 720;
+  dread.y = 220;
+  dread.skirmishTelegraph = 0.02;
+  dread.skirmishTelegraphMax = 0.88;
+  stepSkirmishState(state, 0.04, rng, createEmptyManualInput());
+  assert.equal(state.projectiles.filter((p) => p.owner === 'drone' && p.accent === 'rose').length, 3);
+});
+
+
 

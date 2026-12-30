@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AboutFooter } from './components/AboutFooter';
 import { AppDetailModal } from './components/AppDetailModal';
 import { AppsSection } from './components/AppsSection';
@@ -6,7 +6,7 @@ import { Header } from './components/Header';
 import { Hero } from './components/Hero';
 import { HostingDrawer } from './components/HostingDrawer';
 import { ManageAppsModal } from './components/ManageAppsModal';
-import { SkirmishCanvas } from './components/SkirmishCanvas';
+import { SkirmishCanvas, type ArcadeHudStats } from './components/SkirmishCanvas';
 import { SpotlightSection } from './components/SpotlightSection';
 import {
   SID_STORAGE_KEY,
@@ -23,7 +23,9 @@ import {
   normalizeApps,
 } from './utils/appCatalog';
 import {
+  BEST_SCORE_STORAGE_KEY,
   FX_STORAGE_KEY,
+  readStoredBestScore,
   readStoredFxPreference,
   type PilotMode,
 } from './utils/skirmishEngine';
@@ -116,6 +118,14 @@ function loadInitialTrackId(): string {
   }
 }
 
+function loadInitialBestScore(): number {
+  try {
+    return readStoredBestScore(window.localStorage.getItem(BEST_SCORE_STORAGE_KEY));
+  } catch {
+    return 0;
+  }
+}
+
 export default function App() {
   const [apps, setApps] = useState<PortfolioApp[]>(loadInitialApps);
   const [fxEnabled, setFxEnabled] = useState<boolean>(loadInitialFxEnabled);
@@ -123,6 +133,18 @@ export default function App() {
   const [musicEnabled, setMusicEnabled] = useState<boolean>(loadInitialMusicEnabled);
   const [selectedTrackId, setSelectedTrackId] = useState<string>(loadInitialTrackId);
   const [pilotMode, setPilotMode] = useState<PilotMode>('auto');
+  const [playMode, setPlayMode] = useState(false);
+  const [bestScore, setBestScore] = useState<number>(loadInitialBestScore);
+  const [hudStats, setHudStats] = useState<ArcadeHudStats>(() => ({
+    score: 0,
+    bestScore: loadInitialBestScore(),
+    destroyedCount: 0,
+    wave: 1,
+    bannerText: '',
+    bannerSubtext: '',
+  }));
+  const playModeRef = useRef<boolean>(false);
+  const thrustBarRef = useRef<HTMLDivElement | null>(null);
   const sidEngineRef = useRef<ReturnType<typeof createSidMusicEngine> | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const activeAudioUrlRef = useRef<string>('');
@@ -366,6 +388,98 @@ export default function App() {
     setPilotMode((prev) => (prev === 'manual' ? 'auto' : 'manual'));
   };
 
+  useEffect(() => {
+    playModeRef.current = playMode;
+    document.body.style.overflow = playMode ? 'hidden' : '';
+    return () => {
+      document.body.style.overflow = '';
+    };
+  }, [playMode]);
+
+  const handleHudStatsChange = useCallback((stats: ArcadeHudStats) => {
+    setHudStats(stats);
+    setBestScore((prev) => {
+      if (stats.bestScore > prev) {
+        try {
+          window.localStorage.setItem(BEST_SCORE_STORAGE_KEY, String(stats.bestScore));
+        } catch {
+          // Ignore storage quota errors.
+        }
+        return stats.bestScore;
+      }
+      return prev;
+    });
+  }, []);
+
+  const handleEnterPlayMode = useCallback(() => {
+    setSelectedIndex(null);
+    setManageOpen(false);
+    setHudStats({
+      score: 0,
+      bestScore,
+      destroyedCount: 0,
+      wave: 1,
+      bannerText: 'WAVE 1',
+      bannerSubtext: 'SCOUT PATROL',
+    });
+    setPilotMode('manual');
+    setPlayMode(true);
+    if (thrustBarRef.current) {
+      thrustBarRef.current.style.transform = 'scaleX(0)';
+    }
+    try {
+      const root = document.documentElement;
+      if (typeof root.requestFullscreen === 'function' && !document.fullscreenElement) {
+        void root.requestFullscreen().catch(() => {
+          // Graceful fallback to CSS viewport-fill overlay when fullscreen is blocked.
+        });
+      }
+    } catch {
+      // Ignore fullscreen permission errors.
+    }
+  }, [bestScore]);
+
+  const handleExitPlayMode = useCallback(() => {
+    setPlayMode(false);
+    setPilotMode('auto');
+    setHudStats((prev) => ({
+      score: 0,
+      bestScore: Math.max(prev.bestScore, bestScore),
+      destroyedCount: 0,
+      wave: 1,
+      bannerText: '',
+      bannerSubtext: '',
+    }));
+    if (thrustBarRef.current) {
+      thrustBarRef.current.style.transform = 'scaleX(0)';
+    }
+    try {
+      if (document.fullscreenElement && typeof document.exitFullscreen === 'function') {
+        void document.exitFullscreen().catch(() => {});
+      }
+    } catch {
+      // Ignore fullscreen exit errors.
+    }
+  }, [bestScore]);
+
+  useEffect(() => {
+    const handleFullscreenChange = () => {
+      if (!document.fullscreenElement && playModeRef.current) {
+        setPlayMode(false);
+        setPilotMode('auto');
+      }
+    };
+    document.addEventListener('fullscreenchange', handleFullscreenChange);
+    return () => document.removeEventListener('fullscreenchange', handleFullscreenChange);
+  }, []);
+
+  const handleThrustChargeChange = useCallback((charge: number) => {
+    if (thrustBarRef.current) {
+      const clamped = Math.max(0, Math.min(1, charge));
+      thrustBarRef.current.style.transform = `scaleX(${clamped})`;
+    }
+  }, []);
+
   const spotlightApps = useMemo(() => getSpotlightApps(apps), [apps]);
   const filteredApps = useMemo(
     () => filterApps(apps, activeCategory, query),
@@ -430,46 +544,202 @@ export default function App() {
   return (
     <div className="relative min-h-screen flex flex-col text-[#F2F6FA]">
       <SkirmishCanvas
-        enabled={fxEnabled}
+        enabled={fxEnabled || playMode}
         pilotMode={pilotMode}
         onPilotModeChange={setPilotMode}
+        playMode={playMode}
+        initialBestScore={bestScore}
+        onExitPlayMode={handleExitPlayMode}
+        onHudStatsChange={handleHudStatsChange}
+        onThrustChargeChange={handleThrustChargeChange}
       />
 
-      <Header
-        onOpenManage={openManageList}
-        fxEnabled={fxEnabled}
-        onToggleFx={handleToggleFx}
-        pilotMode={pilotMode}
-        onTogglePilotMode={handleTogglePilotMode}
-        sidEnabled={sidEnabled}
-        onToggleSid={handleToggleSid}
-        musicTracks={MUSIC_TRACKS}
-        musicEnabled={musicEnabled}
-        selectedTrackId={selectedTrackId}
-        onToggleMusic={handleToggleMusic}
-        onSelectTrack={handleSelectTrack}
-      />
-
-      <main className="relative z-10 flex-1">
-        <Hero totalApps={apps.length} publishedCount={spotlightApps.length} />
-        <SpotlightSection apps={spotlightApps} onSelectApp={handleSelectApp} />
-        <AppsSection
-          allApps={apps}
-          filteredApps={filteredApps}
-          activeCategory={activeCategory}
-          query={query}
-          onCategoryChange={setActiveCategory}
-          onQueryChange={setQuery}
-          onSelectApp={handleSelectApp}
-          onOpenAdd={openManageAdd}
+      <div
+        aria-hidden={playMode}
+        className={`flex flex-col flex-1 transition-opacity duration-300 ${
+          playMode ? 'opacity-0 pointer-events-none select-none' : 'opacity-100'
+        }`}
+      >
+        <Header
+          onOpenManage={openManageList}
+          fxEnabled={fxEnabled}
+          onToggleFx={handleToggleFx}
+          pilotMode={pilotMode}
+          onTogglePilotMode={handleTogglePilotMode}
+          onEnterPlayMode={handleEnterPlayMode}
+          sidEnabled={sidEnabled}
+          onToggleSid={handleToggleSid}
+          musicTracks={MUSIC_TRACKS}
+          musicEnabled={musicEnabled}
+          selectedTrackId={selectedTrackId}
+          onToggleMusic={handleToggleMusic}
+          onSelectTrack={handleSelectTrack}
         />
-      </main>
 
-      <HostingDrawer
-        onExportAppsJs={handleExportAppsJs}
-        onOpenManage={openManageList}
-      />
-      <AboutFooter />
+        <main className="relative z-10 flex-1">
+          <Hero totalApps={apps.length} publishedCount={spotlightApps.length} />
+          <SpotlightSection apps={spotlightApps} onSelectApp={handleSelectApp} />
+          <AppsSection
+            allApps={apps}
+            filteredApps={filteredApps}
+            activeCategory={activeCategory}
+            query={query}
+            onCategoryChange={setActiveCategory}
+            onQueryChange={setQuery}
+            onSelectApp={handleSelectApp}
+            onOpenAdd={openManageAdd}
+          />
+        </main>
+
+        <HostingDrawer
+          onExportAppsJs={handleExportAppsJs}
+          onOpenManage={openManageList}
+        />
+        <AboutFooter />
+      </div>
+
+      {playMode && (
+        <div
+          data-testid="play-hud"
+          className="fixed inset-0 z-50 pointer-events-none flex flex-col justify-between p-3 sm:p-6"
+        >
+          <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-2 sm:gap-4">
+            <div className="flex flex-col gap-2 bg-[#0D1218]/65 backdrop-blur-sm border border-[#1E2A38]/80 rounded-lg px-3 py-2 sm:px-3.5 sm:py-2.5 self-start w-full sm:w-auto">
+              <div className="flex items-center justify-between sm:justify-start gap-3 sm:gap-5 font-mono text-xs tracking-wider">
+                <div>
+                  <span className="text-[#8FA4BA] mr-1.5">SCORE</span>
+                  <span data-testid="hud-score" className="text-[#FDE68A] font-semibold tabular-nums">
+                    {hudStats.score}
+                  </span>
+                </div>
+                <div>
+                  <span className="text-[#8FA4BA] mr-1.5">WAVE</span>
+                  <span data-testid="hud-wave" className="text-[#38BDF8] font-semibold tabular-nums">
+                    {hudStats.wave}
+                  </span>
+                </div>
+                <div>
+                  <span className="text-[#8FA4BA] mr-1.5">BEST</span>
+                  <span data-testid="hud-best" className="text-[#34D399] font-semibold tabular-nums">
+                    {Math.max(bestScore, hudStats.bestScore)}
+                  </span>
+                </div>
+              </div>
+              <div className="flex items-center gap-2.5">
+                <span className="font-mono text-[10px] tracking-widest text-[#8FA4BA]">
+                  THRUST
+                </span>
+                <div className="relative h-1 flex-1 sm:flex-none sm:w-44 rounded-full bg-[#1E2A38] overflow-hidden">
+                  <div
+                    ref={thrustBarRef}
+                    data-testid="hud-thrust-bar"
+                    style={{ transform: 'scaleX(0)', transformOrigin: 'left center' }}
+                    className="h-full w-full bg-gradient-to-r from-[#F59E0B] via-[#FBBF24] to-[#FEF3C7] transition-none"
+                  />
+                </div>
+              </div>
+            </div>
+
+            <div className="pointer-events-auto flex items-center justify-between sm:justify-end gap-1.5 w-full sm:w-auto">
+              <div className="flex items-center gap-1 sm:gap-1.5">
+                <button
+                  type="button"
+                  onClick={handleToggleFx}
+                  aria-pressed={fxEnabled}
+                  className={`inline-flex items-center gap-1 sm:gap-1.5 px-2 py-1.5 font-mono text-[10px] sm:text-[11px] font-medium rounded-md border backdrop-blur-sm transition-colors whitespace-nowrap cursor-pointer ${
+                    fxEnabled
+                      ? 'text-[#E8DFCE] bg-[#16202C]/80 border-[#2E4054] hover:border-[#F59E0B]/70'
+                      : 'text-[#8FA4BA] bg-[#0D1218]/75 border-[#1E2A38] hover:border-[#334457]'
+                  }`}
+                >
+                  <span
+                    aria-hidden="true"
+                    className={`w-1.5 h-1.5 rounded-full ${
+                      fxEnabled ? 'bg-[#34D399]' : 'bg-[#4C5F73]'
+                    }`}
+                  />
+                  FX {fxEnabled ? 'ON' : 'OFF'}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleToggleSid}
+                  aria-pressed={sidEnabled}
+                  className={`inline-flex items-center gap-1 sm:gap-1.5 px-2 py-1.5 font-mono text-[10px] sm:text-[11px] font-medium rounded-md border backdrop-blur-sm transition-colors whitespace-nowrap cursor-pointer ${
+                    sidEnabled
+                      ? 'text-[#7DD3FC] bg-[#38BDF8]/15 border-[#38BDF8]/45 hover:border-[#38BDF8]'
+                      : 'text-[#8FA4BA] bg-[#0D1218]/75 border-[#1E2A38] hover:border-[#334457]'
+                  }`}
+                >
+                  <span
+                    aria-hidden="true"
+                    className={`w-1.5 h-1.5 rounded-full ${
+                      sidEnabled ? 'bg-[#38BDF8]' : 'bg-[#4C5F73]'
+                    }`}
+                  />
+                  SID {sidEnabled ? 'ON' : 'OFF'}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleToggleMusic}
+                  disabled={MUSIC_TRACKS.length === 0}
+                  aria-pressed={musicEnabled && MUSIC_TRACKS.length > 0}
+                  className={`inline-flex items-center gap-1 sm:gap-1.5 px-2 py-1.5 font-mono text-[10px] sm:text-[11px] font-medium rounded-md border backdrop-blur-sm transition-colors whitespace-nowrap ${
+                    MUSIC_TRACKS.length === 0
+                      ? 'text-[#5C7084] bg-[#0D1218]/60 border-[#1B2633] cursor-not-allowed'
+                      : musicEnabled
+                      ? 'text-[#FDE68A] bg-[#F59E0B]/18 border-[#F59E0B]/45 hover:border-[#FBBF24] cursor-pointer'
+                      : 'text-[#8FA4BA] bg-[#0D1218]/75 border-[#1E2A38] hover:border-[#334457] cursor-pointer'
+                  }`}
+                >
+                  <span
+                    aria-hidden="true"
+                    className={`w-1.5 h-1.5 rounded-full ${
+                      musicEnabled && MUSIC_TRACKS.length > 0 ? 'bg-[#FBBF24]' : 'bg-[#4C5F73]'
+                    }`}
+                  />
+                  Music {musicEnabled && MUSIC_TRACKS.length > 0 ? 'ON' : 'OFF'}
+                </button>
+              </div>
+
+              <button
+                type="button"
+                onClick={handleExitPlayMode}
+                data-testid="exit-play"
+                className="inline-flex items-center px-2.5 sm:px-3 py-1.5 font-mono text-[10px] sm:text-[11px] font-semibold tracking-wider text-[#0D1218] bg-[#F59E0B] hover:bg-[#FBBF24] rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                EXIT (ESC)
+              </button>
+            </div>
+          </div>
+
+          {hudStats.bannerText && (
+            <div
+              data-testid="wave-banner"
+              className="fixed inset-x-0 top-[18%] flex flex-col items-center justify-center pointer-events-none select-none"
+            >
+              <div className="px-6 py-2.5 rounded-lg bg-[#0D1218]/72 backdrop-blur-sm border border-[#1E2A38]/80 text-center">
+                <p className="font-display text-2xl sm:text-3xl font-bold tracking-[0.22em] text-[#F2F6FA]">
+                  {hudStats.bannerText}
+                </p>
+                {hudStats.bannerSubtext && (
+                  <p className="mt-1 font-mono text-[10px] sm:text-xs tracking-[0.2em] text-[#F59E0B]">
+                    {hudStats.bannerSubtext}
+                  </p>
+                )}
+              </div>
+            </div>
+          )}
+
+          <div className="flex justify-center">
+            <p className="font-mono text-[10px] sm:text-[11px] tracking-[0.1em] sm:tracking-[0.14em] text-[#8FA4BA]/85 bg-[#0D1218]/45 px-3 py-1 rounded-md border border-[#1E2A38]/50 whitespace-nowrap">
+              <span className="hidden sm:inline">WASD / ARROWS · SPACE TO FIRE · ESC TO EXIT</span>
+              <span className="sm:hidden">KEYBOARD: WASD · SPACE · ESC</span>
+            </p>
+          </div>
+        </div>
+      )}
 
       <AppDetailModal
         app={selectedApp}

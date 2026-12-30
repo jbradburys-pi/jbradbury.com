@@ -2,12 +2,15 @@ import { useEffect, useRef } from 'react';
 import {
   createEmptyManualInput,
   createInitialSkirmishState,
+  exitPlaySession,
   getDpr,
   isEditableElement,
   isScrollKey,
   mapKeyToControl,
   resizeSkirmishState,
+  startPlaySession,
   stepSkirmishState,
+  type Asteroid,
   type Drone,
   type ManualInput,
   type PilotMode,
@@ -18,10 +21,24 @@ import {
   type WireframeShard,
 } from '../utils/skirmishEngine';
 
+export interface ArcadeHudStats {
+  score: number;
+  bestScore: number;
+  destroyedCount: number;
+  wave: number;
+  bannerText: string;
+  bannerSubtext: string;
+}
+
 interface SkirmishCanvasProps {
   enabled: boolean;
   pilotMode: PilotMode;
   onPilotModeChange: (mode: PilotMode) => void;
+  playMode?: boolean;
+  initialBestScore?: number;
+  onExitPlayMode?: () => void;
+  onHudStatsChange?: (stats: ArcadeHudStats) => void;
+  onThrustChargeChange?: (charge: number) => void;
 }
 
 const PALETTE = {
@@ -30,7 +47,9 @@ const PALETTE = {
   gold: '253, 230, 138',
   cyan: '56, 189, 248',
   emerald: '52, 211, 153',
+  rose: '251, 113, 133',
   slate: '155, 176, 197',
+  slateLight: '203, 218, 232',
 } as const;
 
 function rgba(rgb: string, alpha: number): string {
@@ -42,6 +61,7 @@ function getSparkRgb(color: Spark['color']): string {
   if (color === 'amber') return PALETTE.amber;
   if (color === 'cyan') return PALETTE.cyan;
   if (color === 'emerald') return PALETTE.emerald;
+  if (color === 'rose') return PALETTE.rose;
   return PALETTE.slate;
 }
 
@@ -112,6 +132,8 @@ function drawShards(ctx: CanvasRenderingContext2D, shards: WireframeShard[]): vo
         ? PALETTE.gold
         : sh.color === 'emerald'
         ? PALETTE.emerald
+        : sh.color === 'rose'
+        ? PALETTE.rose
         : PALETTE.cyan;
     const half = sh.length * 0.5;
     const dx = Math.cos(sh.angle) * half;
@@ -141,6 +163,8 @@ function drawProjectiles(ctx: CanvasRenderingContext2D, projectiles: Projectile[
         ? PALETTE.amberCore
         : p.accent === 'emerald'
         ? PALETTE.emerald
+        : p.accent === 'rose'
+        ? PALETTE.rose
         : PALETTE.cyan;
     const len = p.owner === 'player' ? 0.048 : 0.055;
     const tailX = p.x - p.vx * len;
@@ -172,25 +196,42 @@ function drawPlayerShip(ctx: CanvasRenderingContext2D, ship: PlayerShip, time: n
   ctx.lineJoin = 'round';
   ctx.lineCap = 'round';
 
-  // Thruster flame cone (flickers subtly with thrust level)
-  if (ship.thrusting > 0.14) {
-    const flicker = 0.8 + 0.25 * Math.sin(time * 28);
-    const flameLen = (6 + ship.thrusting * 11) * flicker;
-    ctx.strokeStyle = rgba(PALETTE.gold, 0.22 * ship.thrusting);
-    ctx.lineWidth = 4;
+  // Thruster flame cone (scales length and intensity smoothly with progressive thrustCharge)
+  const charge = Math.max(0, Math.min(1, ship.thrustCharge));
+  if (ship.thrusting > 0.14 || charge > 0.05) {
+    const flicker = 0.84 + 0.2 * Math.sin(time * (26 + charge * 18));
+    const power = Math.max(ship.thrusting, charge);
+    const flameLen = (6 + ship.thrusting * 11 + charge * 13) * flicker;
+    const outerWidth = 3.5 + charge * 1.6;
+    const glowAlpha = Math.min(0.42, 0.2 * power + charge * 0.18);
+    const coreAlpha = Math.min(0.92, 0.62 * power + charge * 0.26);
+
+    ctx.strokeStyle = rgba(PALETTE.gold, glowAlpha);
+    ctx.lineWidth = 4 + charge * 2.2;
     ctx.beginPath();
-    ctx.moveTo(-8, -3.5);
+    ctx.moveTo(-8, -outerWidth);
     ctx.lineTo(-8 - flameLen, 0);
-    ctx.lineTo(-8, 3.5);
+    ctx.lineTo(-8, outerWidth);
     ctx.stroke();
 
-    ctx.strokeStyle = rgba(PALETTE.amberCore, 0.65 * ship.thrusting);
-    ctx.lineWidth = 1.3;
+    ctx.strokeStyle = rgba(PALETTE.amberCore, coreAlpha);
+    ctx.lineWidth = 1.3 + charge * 0.5;
     ctx.beginPath();
-    ctx.moveTo(-8, -2.5);
-    ctx.lineTo(-8 - flameLen * 0.85, 0);
-    ctx.lineTo(-8, 2.5);
+    ctx.moveTo(-8, -2.5 - charge * 0.6);
+    ctx.lineTo(-8 - flameLen * 0.88, 0);
+    ctx.lineTo(-8, 2.5 + charge * 0.6);
     ctx.stroke();
+
+    if (charge > 0.55) {
+      const boostRatio = (charge - 0.55) / 0.45;
+      ctx.strokeStyle = rgba('255, 250, 232', 0.45 + boostRatio * 0.45);
+      ctx.lineWidth = 1.15;
+      ctx.beginPath();
+      ctx.moveTo(-8, -1.4);
+      ctx.lineTo(-8 - flameLen * (0.42 + boostRatio * 0.28), 0);
+      ctx.lineTo(-8, 1.4);
+      ctx.stroke();
+    }
   }
 
   // Wireframe delta thrust hull (glow pass + crisp pass)
@@ -224,13 +265,73 @@ function drawPlayerShip(ctx: CanvasRenderingContext2D, ship: PlayerShip, time: n
   ctx.restore();
 }
 
+function drawAsteroid(
+  ctx: CanvasRenderingContext2D,
+  ast: Asteroid,
+  isPlayMode: boolean
+): void {
+  if (ast.vertices.length < 3) return;
+  const baseAlpha = isPlayMode ? 0.88 : 0.26;
+  const flash = Math.max(0, Math.min(1, ast.hitFlash));
+
+  ctx.save();
+  ctx.translate(ast.x, ast.y);
+  ctx.rotate(ast.angle);
+  ctx.lineJoin = 'round';
+
+  const tracePoly = () => {
+    ctx.beginPath();
+    ctx.moveTo(ast.vertices[0].x, ast.vertices[0].y);
+    for (let i = 1; i < ast.vertices.length; i += 1) {
+      ctx.lineTo(ast.vertices[i].x, ast.vertices[i].y);
+    }
+    ctx.closePath();
+  };
+
+  // Subtle ink-wash slate body fill
+  tracePoly();
+  ctx.fillStyle = isPlayMode
+    ? rgba('21, 30, 41', 0.82)
+    : rgba('17, 25, 34', 0.38);
+  ctx.fill();
+
+  // Faint halo stroke (highlights briefly in gold/slate on deflection impact)
+  const edgeRgb = flash > 0.15 ? PALETTE.gold : isPlayMode ? PALETTE.slateLight : PALETTE.slate;
+  tracePoly();
+  ctx.strokeStyle = rgba(edgeRgb, baseAlpha * (0.14 + flash * 0.22));
+  ctx.lineWidth = isPlayMode ? 4.5 : 3;
+  ctx.stroke();
+
+  // Crisp vector wireframe edge
+  tracePoly();
+  ctx.strokeStyle = rgba(edgeRgb, baseAlpha * (0.68 + flash * 0.28));
+  ctx.lineWidth = isPlayMode ? 1.45 : 1.05;
+  ctx.stroke();
+
+  // Subtle internal crater contour for hand-inked depth
+  if (ast.crater) {
+    ctx.beginPath();
+    ctx.arc(ast.crater.x, ast.crater.y, ast.crater.r, 0, Math.PI * 2);
+    ctx.strokeStyle = rgba(PALETTE.slate, baseAlpha * 0.28);
+    ctx.lineWidth = 1;
+    ctx.stroke();
+  }
+
+  ctx.restore();
+}
+
 function drawDrone(
   ctx: CanvasRenderingContext2D,
   drone: Drone,
   player: PlayerShip,
   time: number
 ): void {
-  const rgb = drone.accent === 'emerald' ? PALETTE.emerald : PALETTE.cyan;
+  const rgb =
+    drone.accent === 'rose'
+      ? PALETTE.rose
+      : drone.accent === 'emerald'
+      ? PALETTE.emerald
+      : PALETTE.cyan;
   const alpha = drone.phase === 'warp' ? Math.max(0, 1 - drone.warpProgress) * 0.75 : 0.72;
   const scaleX = drone.phase === 'warp' ? 1 + drone.warpProgress * 0.8 : 1;
   const scaleY = drone.phase === 'warp' ? Math.max(0.12, 1 - drone.warpProgress * 0.85) : 1;
@@ -299,8 +400,55 @@ function drawDrone(
       ctx.arc(px, 2.2, 1.15, 0, Math.PI * 2);
       ctx.fill();
     }
+  } else if (drone.shape === 'tridrone') {
+    // Dreadnought tri-drone heavy vector silhouette
+    ctx.rotate(drone.spin * 0.25);
+    const drawOuter = () => {
+      ctx.beginPath();
+      for (let i = 0; i < 3; i += 1) {
+        const a = (Math.PI * 2 * i) / 3 - Math.PI * 0.5;
+        const px = Math.cos(a) * 19;
+        const py = Math.sin(a) * 19;
+        const na = a + Math.PI / 3;
+        const nx = Math.cos(na) * 11;
+        const ny = Math.sin(na) * 11;
+        if (i === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+        ctx.lineTo(nx, ny);
+      }
+      ctx.closePath();
+    };
+    drawOuter();
+    ctx.strokeStyle = rgba(strokeRgb, alpha * 0.24);
+    ctx.lineWidth = 5.5;
+    ctx.stroke();
+    ctx.fillStyle = 'rgba(20, 14, 22, 0.78)';
+    ctx.fill();
+    ctx.strokeStyle = rgba(strokeRgb, alpha * 0.92);
+    ctx.lineWidth = 1.6;
+    ctx.stroke();
+
+    // Inner tri-wing core
+    ctx.beginPath();
+    for (let i = 0; i < 3; i += 1) {
+      const a = (Math.PI * 2 * i) / 3 + Math.PI * 0.5;
+      const px = Math.cos(a) * 7.5;
+      const py = Math.sin(a) * 7.5;
+      if (i === 0) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
+    }
+    ctx.closePath();
+    ctx.strokeStyle = rgba(PALETTE.gold, alpha * 0.72);
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+
+    const pulseCore = 0.6 + 0.4 * Math.sin(time * 8 + drone.id);
+    ctx.fillStyle = rgba(strokeRgb, alpha * pulseCore);
+    ctx.beginPath();
+    ctx.arc(0, 0, 2.8, 0, Math.PI * 2);
+    ctx.fill();
   } else {
-    // Diamond vector drone
+    // Diamond vector drone (Scout)
     ctx.rotate(Math.sin(drone.spin) * 0.14);
     const drawDiamond = () => {
       ctx.beginPath();
@@ -332,12 +480,28 @@ function drawDrone(
   }
 
   ctx.restore();
+
+  // Subtle HP pips beneath damaged multi-HP enemies
+  if (drone.phase !== 'warp' && drone.maxHp > 1 && drone.hp < drone.maxHp) {
+    const pipW = 4;
+    const gap = 2;
+    const totalW = drone.maxHp * pipW + (drone.maxHp - 1) * gap;
+    const startX = drone.x - totalW * 0.5;
+    const py = drone.y + drone.radius + 7;
+    for (let i = 0; i < drone.maxHp; i += 1) {
+      ctx.fillStyle = i < drone.hp ? rgba(rgb, 0.88) : rgba(PALETTE.slate, 0.28);
+      ctx.fillRect(startX + i * (pipW + gap), py, pipW, 2);
+    }
+  }
 }
 
 function renderSkirmish(ctx: CanvasRenderingContext2D, state: SkirmishState): void {
   ctx.clearRect(0, 0, state.width, state.height);
   drawMarginMarks(ctx, state.width, state.height);
   drawStars(ctx, state);
+  for (const ast of state.asteroids) {
+    drawAsteroid(ctx, ast, state.fullscreenPlay);
+  }
   drawSparks(ctx, state.sparks);
   drawShards(ctx, state.shards);
   drawProjectiles(ctx, state.projectiles);
@@ -351,22 +515,89 @@ export function SkirmishCanvas({
   enabled,
   pilotMode,
   onPilotModeChange,
+  playMode = false,
+  initialBestScore = 0,
+  onExitPlayMode,
+  onHudStatsChange,
+  onThrustChargeChange,
 }: SkirmishCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const stateRef = useRef<SkirmishState | null>(null);
   const manualInputRef = useRef<ManualInput>(createEmptyManualInput());
   const modeCallbackRef = useRef(onPilotModeChange);
+  const exitPlayCallbackRef = useRef(onExitPlayMode);
+  const hudStatsCallbackRef = useRef(onHudStatsChange);
+  const thrustChargeCallbackRef = useRef(onThrustChargeChange);
+  const playModeRef = useRef<boolean>(playMode);
+  const initialBestScoreRef = useRef<number>(initialBestScore);
   const lastReportedModeRef = useRef<PilotMode>(pilotMode);
+  const lastReportedHudKeyRef = useRef<string>('');
+  const lastReportedChargeRef = useRef<number>(-1);
 
   useEffect(() => {
     modeCallbackRef.current = onPilotModeChange;
   }, [onPilotModeChange]);
+
+  useEffect(() => {
+    exitPlayCallbackRef.current = onExitPlayMode;
+  }, [onExitPlayMode]);
+
+  useEffect(() => {
+    hudStatsCallbackRef.current = onHudStatsChange;
+  }, [onHudStatsChange]);
+
+  useEffect(() => {
+    thrustChargeCallbackRef.current = onThrustChargeChange;
+  }, [onThrustChargeChange]);
+
+  useEffect(() => {
+    initialBestScoreRef.current = initialBestScore;
+    if (stateRef.current && initialBestScore > stateRef.current.bestScore) {
+      stateRef.current.bestScore = initialBestScore;
+    }
+  }, [initialBestScore]);
+
+  // Reflect fullscreen PLAY mode transitions cleanly without duplicating the engine
+  useEffect(() => {
+    const wasPlayMode = playModeRef.current;
+    playModeRef.current = playMode;
+    const sim = stateRef.current;
+    if (!sim) return;
+
+    if (playMode && !wasPlayMode) {
+      startPlaySession(sim, initialBestScoreRef.current);
+      lastReportedModeRef.current = 'manual';
+      const bannerText = sim.waveBannerTimer > 0 ? sim.waveBannerText : '';
+      const bannerSubtext = sim.waveBannerTimer > 0 ? sim.waveBannerSubtext : '';
+      lastReportedHudKeyRef.current = `0|${sim.bestScore}|0|1|${bannerText}|${bannerSubtext}`;
+      lastReportedChargeRef.current = 0;
+      hudStatsCallbackRef.current?.({
+        score: 0,
+        bestScore: sim.bestScore,
+        destroyedCount: 0,
+        wave: 1,
+        bannerText,
+        bannerSubtext,
+      });
+      thrustChargeCallbackRef.current?.(0);
+    } else if (!playMode && wasPlayMode) {
+      manualInputRef.current = createEmptyManualInput();
+      exitPlaySession(sim);
+      lastReportedModeRef.current = 'auto';
+      lastReportedHudKeyRef.current = '';
+      lastReportedChargeRef.current = 0;
+      thrustChargeCallbackRef.current?.(0);
+    }
+  }, [playMode]);
 
   // Reflect explicit header/button mode toggles into simulation state
   useEffect(() => {
     lastReportedModeRef.current = pilotMode;
     const sim = stateRef.current;
     if (!sim) return;
+    if (playModeRef.current && pilotMode !== 'manual') {
+      return;
+    }
     if (sim.mode !== pilotMode) {
       sim.mode = pilotMode;
       sim.manualIdleTimer = 0;
@@ -374,6 +605,7 @@ export function SkirmishCanvas({
         sim.player.fireCooldown = 0;
       } else {
         manualInputRef.current = createEmptyManualInput();
+        sim.player.thrustCharge = 0;
       }
     }
   }, [pilotMode]);
@@ -400,9 +632,11 @@ export function SkirmishCanvas({
 
       if (!stateRef.current) {
         stateRef.current = createInitialSkirmishState(width, height);
-        stateRef.current.mode = pilotMode;
+        stateRef.current.fullscreenPlay = playModeRef.current;
+        stateRef.current.mode = playModeRef.current ? 'manual' : pilotMode;
       } else {
         resizeSkirmishState(stateRef.current, width, height);
+        stateRef.current.fullscreenPlay = playModeRef.current;
       }
     };
 
@@ -412,7 +646,9 @@ export function SkirmishCanvas({
       clearHeldKeys();
       if (stateRef.current) {
         stateRef.current.mode = 'auto';
+        stateRef.current.fullscreenPlay = false;
         stateRef.current.manualIdleTimer = 0;
+        stateRef.current.player.thrustCharge = 0;
         ctx.clearRect(0, 0, stateRef.current.width, stateRef.current.height);
       }
       return;
@@ -430,6 +666,29 @@ export function SkirmishCanvas({
       }
     };
 
+    const reportHudIfChanged = (sim: SkirmishState) => {
+      if (!playModeRef.current) return;
+      const bannerText = sim.waveBannerTimer > 0 ? sim.waveBannerText : '';
+      const bannerSubtext = sim.waveBannerTimer > 0 ? sim.waveBannerSubtext : '';
+      const hudKey = `${sim.score}|${sim.bestScore}|${sim.destroyedCount}|${sim.wave}|${bannerText}|${bannerSubtext}`;
+      if (hudKey !== lastReportedHudKeyRef.current) {
+        lastReportedHudKeyRef.current = hudKey;
+        hudStatsCallbackRef.current?.({
+          score: sim.score,
+          bestScore: sim.bestScore,
+          destroyedCount: sim.destroyedCount,
+          wave: sim.wave,
+          bannerText,
+          bannerSubtext,
+        });
+      }
+      const roundedCharge = Math.round(sim.player.thrustCharge * 1000) / 1000;
+      if (roundedCharge !== lastReportedChargeRef.current) {
+        lastReportedChargeRef.current = roundedCharge;
+        thrustChargeCallbackRef.current?.(roundedCharge);
+      }
+    };
+
     const startLoop = () => {
       if (rafId || document.hidden) return;
       lastTs = 0;
@@ -444,6 +703,7 @@ export function SkirmishCanvas({
         if (sim) {
           stepSkirmishState(sim, dt, Math.random, manualInputRef.current);
           reportModeIfChanged(sim.mode);
+          reportHudIfChanged(sim);
           renderSkirmish(ctx, sim);
         }
         rafId = window.requestAnimationFrame(tick);
@@ -461,6 +721,14 @@ export function SkirmishCanvas({
 
     const handleKeyDown = (e: KeyboardEvent) => {
       if (document.hidden) return;
+
+      if (e.code === 'Escape' && playModeRef.current) {
+        e.preventDefault();
+        clearHeldKeys();
+        exitPlayCallbackRef.current?.();
+        return;
+      }
+
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       if (
         isEditableElement(document.activeElement as HTMLElement | null) ||
@@ -476,7 +744,7 @@ export function SkirmishCanvas({
       if (!sim) return;
 
       if (action === 'togglePilot') {
-        if (e.repeat) return;
+        if (e.repeat || playModeRef.current) return;
         const nextMode: PilotMode = sim.mode === 'manual' ? 'auto' : 'manual';
         sim.mode = nextMode;
         sim.manualIdleTimer = 0;
@@ -484,13 +752,14 @@ export function SkirmishCanvas({
           sim.player.fireCooldown = 0;
         } else {
           clearHeldKeys();
+          sim.player.thrustCharge = 0;
         }
         reportModeIfChanged(nextMode);
         return;
       }
 
       // Only prevent browser scrolling for Arrows/Space once Manual Pilot mode is active
-      if (sim.mode === 'manual' && isScrollKey(e.code, e.key)) {
+      if ((sim.mode === 'manual' || playModeRef.current) && isScrollKey(e.code, e.key)) {
         e.preventDefault();
       }
 
@@ -559,8 +828,13 @@ export function SkirmishCanvas({
       aria-hidden="true"
       data-testid="skirmish-canvas"
       data-fx-enabled={enabled ? 'true' : 'false'}
-      data-pilot-mode={enabled ? pilotMode : 'auto'}
-      className="fixed inset-0 pointer-events-none z-0 opacity-90"
+      data-play-mode={playMode ? 'true' : 'false'}
+      data-pilot-mode={enabled ? (playMode ? 'manual' : pilotMode) : 'auto'}
+      className={`fixed inset-0 transition-opacity duration-300 ${
+        playMode
+          ? 'pointer-events-auto z-40 opacity-100 bg-[#0A0F15]/95'
+          : 'pointer-events-none z-0 opacity-90'
+      }`}
     />
   );
 }

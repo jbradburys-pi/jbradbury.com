@@ -3,11 +3,13 @@ export interface Vec2 {
   y: number;
 }
 
-export type DroneShape = 'saucer' | 'diamond';
+export type DroneShape = 'saucer' | 'diamond' | 'tridrone';
+export type EnemyArchetype = 'scout' | 'interceptor' | 'dreadnought';
 export type DronePhase = 'enter' | 'telegraph' | 'engage' | 'skirmish' | 'warp';
 export type ProjectileOwner = 'player' | 'drone';
 export type PilotMode = 'auto' | 'manual';
 export type ControlAction = 'left' | 'right' | 'thrust' | 'brake' | 'fire' | 'togglePilot';
+export type WavePhase = 'active' | 'breather';
 
 export interface ManualInput {
   left: boolean;
@@ -32,6 +34,7 @@ export interface PlayerShip {
   anchorIndex: number;
   anchorTimer: number;
   thrusting: number;
+  thrustCharge: number;
   evadeCooldown: number;
   evadeTimer: number;
   fireCooldown: number;
@@ -42,6 +45,7 @@ export interface PlayerShip {
 export interface Drone {
   id: number;
   shape: DroneShape;
+  archetype: EnemyArchetype;
   phase: DronePhase;
   x: number;
   y: number;
@@ -55,9 +59,10 @@ export interface Drone {
   telegraphDuration: number;
   shotsRemaining: number;
   shotCooldown: number;
-  accent: 'cyan' | 'emerald';
+  accent: 'cyan' | 'emerald' | 'rose';
   radius: number;
   hp: number;
+  maxHp: number;
   hitFlash: number;
   warpProgress: number;
   spin: number;
@@ -77,7 +82,21 @@ export interface Projectile {
   vy: number;
   life: number;
   maxLife: number;
-  accent: 'amber' | 'cyan' | 'emerald';
+  accent: 'amber' | 'cyan' | 'emerald' | 'rose';
+}
+
+export interface Asteroid {
+  id: number;
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  angle: number;
+  vAngle: number;
+  radius: number;
+  vertices: Vec2[];
+  crater?: { x: number; y: number; r: number };
+  hitFlash: number;
 }
 
 export interface Spark {
@@ -88,7 +107,7 @@ export interface Spark {
   life: number;
   maxLife: number;
   size: number;
-  color: 'amber' | 'gold' | 'cyan' | 'emerald' | 'slate';
+  color: 'amber' | 'gold' | 'cyan' | 'emerald' | 'rose' | 'slate';
   kind: 'puff' | 'spark' | 'ring';
 }
 
@@ -102,7 +121,7 @@ export interface WireframeShard {
   length: number;
   life: number;
   maxLife: number;
-  color: 'cyan' | 'emerald' | 'gold';
+  color: 'cyan' | 'emerald' | 'rose' | 'gold';
 }
 
 export interface StarDot {
@@ -119,10 +138,23 @@ export interface SkirmishState {
   time: number;
   nextId: number;
   mode: PilotMode;
+  fullscreenPlay: boolean;
+  score: number;
+  bestScore: number;
+  destroyedCount: number;
+  wave: number;
+  wavePhase: WavePhase;
+  waveQueue: EnemyArchetype[];
+  waveSpawnTimer: number;
+  waveBreatherTimer: number;
+  waveBannerTimer: number;
+  waveBannerText: string;
+  waveBannerSubtext: string;
   manualIdleTimer: number;
   manualBlend: number;
   anchors: PatrolAnchor[];
   player: PlayerShip;
+  asteroids: Asteroid[];
   drones: Drone[];
   projectiles: Projectile[];
   sparks: Spark[];
@@ -133,20 +165,99 @@ export interface SkirmishState {
 }
 
 export const FX_STORAGE_KEY = 'jbradbury_fx_enabled_v1';
+export const BEST_SCORE_STORAGE_KEY = 'jbradbury_best_score_v1';
+
+export const ENEMY_SCORE_VALUES: Record<EnemyArchetype, number> = {
+  scout: 100,
+  interceptor: 250,
+  dreadnought: 500,
+};
+
+export const WAVE_CLEAR_BONUS_BASE = 150;
 
 export const SKIRMISH_LIMITS = {
   maxDpr: 1.5,
   maxDt: 0.05,
   manualIdleTimeout: 5,
+  thrustRampUpSeconds: 1.25,
+  thrustDecaySeconds: 0.32,
   respawnDelayMin: 1.5,
   respawnDelayMax: 2.5,
   maxDrones: 3,
-  maxProjectiles: 14,
-  maxSparks: 48,
-  maxShards: 24,
+  maxActiveDronesPlay: 5,
+  asteroidClearance: 145,
+  playAsteroidsDesktop: 6,
+  playAsteroidsMobile: 4,
+  autoAsteroids: 2,
+  maxProjectiles: 22,
+  maxSparks: 64,
+  maxShards: 36,
   starCountDesktop: 26,
   starCountMobile: 16,
+  shipRadius: 12,
+  waveBannerDuration: 1.85,
+  waveBreatherDuration: 1.4,
 } as const;
+
+export function readStoredBestScore(raw: string | null | undefined): number {
+  if (!raw) return 0;
+  const parsed = Number.parseInt(raw, 10);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
+}
+
+export function getEnemyScoreValue(archetype: EnemyArchetype): number {
+  return ENEMY_SCORE_VALUES[archetype] ?? 100;
+}
+
+export function getWaveClearBonus(clearedWave: number): number {
+  const safeWave = Math.max(1, Math.floor(clearedWave));
+  return WAVE_CLEAR_BONUS_BASE + (safeWave - 1) * 50;
+}
+
+export function getWaveComposition(wave: number): EnemyArchetype[] {
+  const w = Math.max(1, Math.floor(wave));
+  if (w === 1) return ['scout', 'scout', 'scout'];
+  if (w === 2) return ['scout', 'scout', 'interceptor', 'scout'];
+  if (w === 3) return ['scout', 'interceptor', 'dreadnought', 'scout', 'interceptor'];
+
+  const total = Math.min(9, 4 + Math.floor(w * 0.75));
+  const dreadnoughts = Math.min(3, Math.floor((w - 1) / 2));
+  const interceptors = Math.min(4, 1 + Math.floor(w / 2));
+  const scouts = Math.max(1, total - dreadnoughts - interceptors);
+
+  const list: EnemyArchetype[] = [];
+  for (let i = 0; i < scouts; i += 1) list.push('scout');
+  for (let i = 0; i < interceptors; i += 1) list.push('interceptor');
+  for (let i = 0; i < dreadnoughts; i += 1) list.push('dreadnought');
+  return list;
+}
+
+export function getThrustRampFactor(charge: number): number {
+  const c = Math.max(0, Math.min(1, Number.isFinite(charge) ? charge : 0));
+  return 0.45 + 1.3 * (c * c);
+}
+
+export function stepThrustCharge(current: number, isThrusting: boolean, dt: number): number {
+  const safeDt = Math.max(0, Number.isFinite(dt) ? dt : 0);
+  const c = Math.max(0, Math.min(1, Number.isFinite(current) ? current : 0));
+  if (isThrusting) {
+    return Math.min(1, c + safeDt / SKIRMISH_LIMITS.thrustRampUpSeconds);
+  }
+  return Math.max(0, c - safeDt / SKIRMISH_LIMITS.thrustDecaySeconds);
+}
+
+export function resetArcadeStats(state: SkirmishState): void {
+  state.score = 0;
+  state.destroyedCount = 0;
+  state.wave = 1;
+  state.wavePhase = 'active';
+  state.waveQueue = [];
+  state.waveSpawnTimer = 0;
+  state.waveBreatherTimer = 0;
+  state.waveBannerTimer = 0;
+  state.waveBannerText = '';
+  state.waveBannerSubtext = '';
+}
 
 export function createEmptyManualInput(): ManualInput {
   return {
@@ -328,6 +439,230 @@ function buildStars(width: number, height: number, rng: () => number): StarDot[]
   return stars;
 }
 
+export function generateAsteroidVertices(radius: number, rng: () => number): Vec2[] {
+  const count = Math.floor(randRange(rng, 7, 10.99));
+  const verts: Vec2[] = [];
+  for (let i = 0; i < count; i += 1) {
+    const baseAngle = (Math.PI * 2 * i) / count;
+    const angle = baseAngle + randRange(rng, -0.18, 0.18);
+    const r = radius * randRange(rng, 0.72, 1.16);
+    verts.push({
+      x: Math.cos(angle) * r,
+      y: Math.sin(angle) * r,
+    });
+  }
+  return verts;
+}
+
+export interface BounceResult {
+  collided: boolean;
+  nx: number;
+  ny: number;
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+}
+
+export function resolveCircleBounce(
+  ax: number,
+  ay: number,
+  avx: number,
+  avy: number,
+  aRadius: number,
+  bx: number,
+  by: number,
+  bvx: number,
+  bvy: number,
+  bRadius: number,
+  restitution = 0.8,
+  damping = 0.9
+): BounceResult {
+  const dx = ax - bx;
+  const dy = ay - by;
+  const d = Math.hypot(dx, dy);
+  const minDist = aRadius + bRadius;
+  if (d >= minDist) {
+    return { collided: false, nx: 0, ny: 0, x: ax, y: ay, vx: avx, vy: avy };
+  }
+
+  const nx = d > 0.0001 ? dx / d : 1;
+  const ny = d > 0.0001 ? dy / d : 0;
+  const overlap = minDist - d + 0.5;
+  const sepX = ax + nx * overlap;
+  const sepY = ay + ny * overlap;
+
+  const rvx = avx - bvx;
+  const rvy = avy - bvy;
+  const velAlongNormal = rvx * nx + rvy * ny;
+
+  let nextVx = avx;
+  let nextVy = avy;
+  if (velAlongNormal < 0) {
+    const j = -(1 + restitution) * velAlongNormal;
+    nextVx = (avx + nx * j) * damping;
+    nextVy = (avy + ny * j) * damping;
+    // Guarantee clean outward separation impulse when glancing at very low speed
+    const outSpeed = nextVx * nx + nextVy * ny;
+    if (outSpeed < 42) {
+      nextVx += nx * (42 - outSpeed);
+      nextVy += ny * (42 - outSpeed);
+    }
+  } else {
+    nextVx = avx + nx * 28;
+    nextVy = avy + ny * 28;
+  }
+
+  return { collided: true, nx, ny, x: sepX, y: sepY, vx: nextVx, vy: nextVy };
+}
+
+export function spawnAsteroidsForMode(
+  state: SkirmishState,
+  playMode: boolean,
+  rng: () => number = Math.random
+): void {
+  const desiredCount = playMode
+    ? state.width >= 900
+      ? SKIRMISH_LIMITS.playAsteroidsDesktop
+      : SKIRMISH_LIMITS.playAsteroidsMobile
+    : SKIRMISH_LIMITS.autoAsteroids;
+
+  const asteroids: Asteroid[] = [];
+  const clearance = playMode ? SKIRMISH_LIMITS.asteroidClearance : SKIRMISH_LIMITS.asteroidClearance + 25;
+
+  for (let i = 0; i < desiredCount; i += 1) {
+    const radius = playMode ? randRange(rng, 20, 38) : randRange(rng, 18, 28);
+    let placedX = state.width * 0.5;
+    let placedY = state.height * 0.5;
+
+    for (let attempt = 0; attempt < 40; attempt += 1) {
+      let candX = randRange(rng, 56, Math.max(120, state.width - 56));
+      let candY = randRange(rng, playMode ? 110 : 120, Math.max(180, state.height - 64));
+
+      // Keep AUTO mode asteroids sparse in outer gutters
+      if (!playMode && state.width >= 1180) {
+        const gutter = Math.max(100, (state.width - 1080) * 0.5);
+        candX = rng() < 0.5 ? randRange(rng, 42, gutter) : randRange(rng, state.width - gutter, state.width - 42);
+      }
+
+      const farFromPlayer =
+        dist(candX, candY, state.player.x, state.player.y) >= clearance + radius;
+      const farFromOthers = asteroids.every(
+        (other) => dist(candX, candY, other.x, other.y) >= other.radius + radius + (playMode ? 68 : 96)
+      );
+
+      if (farFromPlayer && farFromOthers) {
+        placedX = candX;
+        placedY = candY;
+        break;
+      }
+      placedX = candX;
+      placedY = candY;
+    }
+
+    const driftAngle = randRange(rng, 0, Math.PI * 2);
+    const driftSpeed = playMode ? randRange(rng, 16, 36) : randRange(rng, 6, 12);
+    const hasCrater = rng() < 0.65;
+
+    asteroids.push({
+      id: state.nextId++,
+      x: placedX,
+      y: placedY,
+      vx: Math.cos(driftAngle) * driftSpeed,
+      vy: Math.sin(driftAngle) * driftSpeed,
+      angle: randRange(rng, 0, Math.PI * 2),
+      vAngle: randRange(rng, -0.32, 0.32),
+      radius,
+      vertices: generateAsteroidVertices(radius, rng),
+      crater: hasCrater
+        ? {
+            x: randRange(rng, -radius * 0.28, radius * 0.28),
+            y: randRange(rng, -radius * 0.28, radius * 0.28),
+            r: radius * randRange(rng, 0.2, 0.32),
+          }
+        : undefined,
+      hitFlash: 0,
+    });
+  }
+
+  state.asteroids = asteroids;
+}
+
+export function startPlaySession(
+  state: SkirmishState,
+  bestScore: number,
+  rng: () => number = Math.random
+): void {
+  state.fullscreenPlay = true;
+  state.bestScore = Math.max(0, Math.floor(bestScore));
+  resetArcadeStats(state);
+  state.mode = 'manual';
+  state.manualIdleTimer = 0;
+  state.player.fireCooldown = 0;
+  state.player.thrustCharge = 0;
+  // Center ship safely with clean clearance for wave 1
+  state.player.x = state.width * 0.5;
+  state.player.y = state.height * 0.56;
+  state.player.vx = 0;
+  state.player.vy = 0;
+  state.player.angle = -Math.PI * 0.5;
+  state.player.targetAngle = state.player.angle;
+  state.drones = [];
+  state.projectiles = [];
+  state.shards = [];
+  state.sparks = [];
+  state.respawnTimers = [];
+
+  spawnAsteroidsForMode(state, true, rng);
+  beginWave(state, 1, rng);
+}
+
+export function beginWave(
+  state: SkirmishState,
+  waveNumber: number,
+  rng: () => number = Math.random
+): void {
+  state.wave = Math.max(1, Math.floor(waveNumber));
+  state.wavePhase = 'active';
+  state.waveQueue = getWaveComposition(state.wave);
+  state.waveBannerTimer = SKIRMISH_LIMITS.waveBannerDuration;
+  state.waveBannerText = `WAVE ${state.wave}`;
+  const hasDread = state.waveQueue.includes('dreadnought');
+  const hasInter = state.waveQueue.includes('interceptor');
+  state.waveBannerSubtext = hasDread
+    ? 'DREADNOUGHTS DETECTED'
+    : hasInter
+    ? 'INTERCEPTORS INBOUND'
+    : 'SCOUT PATROL';
+
+  // Spawn initial batch right away while keeping total active within cap
+  const initialCount = Math.min(state.wave === 1 ? 3 : 3, state.waveQueue.length);
+  for (let i = 0; i < initialCount; i += 1) {
+    const nextType = state.waveQueue.shift();
+    if (nextType) {
+      spawnArchetypeDrone(state, nextType, rng);
+    }
+  }
+  state.waveSpawnTimer = 1.65;
+}
+
+export function exitPlaySession(
+  state: SkirmishState,
+  rng: () => number = Math.random
+): void {
+  state.fullscreenPlay = false;
+  resetArcadeStats(state);
+  state.mode = 'auto';
+  state.manualIdleTimer = 0;
+  state.player.thrustCharge = 0;
+  state.drones = [];
+  state.projectiles = [];
+  state.shards = [];
+  state.respawnTimers = [];
+  state.waveCooldown = 0.8;
+  spawnAsteroidsForMode(state, false, rng);
+}
+
 export function createInitialSkirmishState(
   width: number,
   height: number,
@@ -338,12 +673,24 @@ export function createInitialSkirmishState(
   const anchors = getPatrolAnchors(safeW, safeH);
   const start = anchors[0] ?? { x: 64, y: 160 };
 
-  return {
+  const state: SkirmishState = {
     width: safeW,
     height: safeH,
     time: 0,
     nextId: 1,
     mode: 'auto',
+    fullscreenPlay: false,
+    score: 0,
+    bestScore: 0,
+    destroyedCount: 0,
+    wave: 1,
+    wavePhase: 'active',
+    waveQueue: [],
+    waveSpawnTimer: 0,
+    waveBreatherTimer: 0,
+    waveBannerTimer: 0,
+    waveBannerText: '',
+    waveBannerSubtext: '',
     manualIdleTimer: 0,
     manualBlend: 0,
     anchors,
@@ -357,12 +704,14 @@ export function createInitialSkirmishState(
       anchorIndex: anchors.length > 1 ? 1 : 0,
       anchorTimer: 3.4,
       thrusting: 0.2,
+      thrustCharge: 0,
       evadeCooldown: 0,
       evadeTimer: 0,
       fireCooldown: 1.4,
       aimHoldTimer: 0,
       puffTimer: 0,
     },
+    asteroids: [],
     drones: [],
     projectiles: [],
     sparks: [],
@@ -371,6 +720,9 @@ export function createInitialSkirmishState(
     stars: buildStars(safeW, safeH, rng),
     waveCooldown: 0.9,
   };
+
+  spawnAsteroidsForMode(state, false, rng);
+  return state;
 }
 
 export function resizeSkirmishState(
@@ -390,6 +742,11 @@ export function resizeSkirmishState(
   state.player.anchorIndex = state.player.anchorIndex % Math.max(1, state.anchors.length);
   state.player.x = Math.max(18, Math.min(safeW - 18, state.player.x * scaleX));
   state.player.y = Math.max(72, Math.min(safeH - 24, state.player.y * scaleY));
+
+  for (const asteroid of state.asteroids) {
+    asteroid.x = Math.max(24, Math.min(safeW - 24, asteroid.x * scaleX));
+    asteroid.y = Math.max(76, Math.min(safeH - 36, asteroid.y * scaleY));
+  }
 
   for (const drone of state.drones) {
     drone.x = Math.max(-80, Math.min(safeW + 80, drone.x * scaleX));
@@ -454,15 +811,16 @@ export function emitWireframeShatter(
   state: SkirmishState,
   x: number,
   y: number,
-  color: 'cyan' | 'emerald',
+  color: 'cyan' | 'emerald' | 'rose',
   radius: number,
   rng: () => number
 ): void {
-  const shardCount = 6;
+  const isHeavy = color === 'rose';
+  const shardCount = isHeavy ? 10 : 6;
   for (let i = 0; i < shardCount; i += 1) {
     const baseAngle = (Math.PI * 2 * i) / shardCount + randRange(rng, -0.25, 0.25);
-    const speed = randRange(rng, 42, 118);
-    const life = randRange(rng, 0.42, 0.72);
+    const speed = randRange(rng, isHeavy ? 52 : 42, isHeavy ? 148 : 118);
+    const life = randRange(rng, 0.42, isHeavy ? 0.85 : 0.72);
     pushShard(state, {
       x: x + Math.cos(baseAngle) * radius * 0.4,
       y: y + Math.sin(baseAngle) * radius * 0.4,
@@ -470,22 +828,22 @@ export function emitWireframeShatter(
       vy: Math.sin(baseAngle) * speed,
       angle: baseAngle + Math.PI * 0.5,
       vAngle: randRange(rng, -5.5, 5.5),
-      length: randRange(rng, 6, 11),
+      length: randRange(rng, isHeavy ? 8 : 6, isHeavy ? 14 : 11),
       life,
       maxLife: life,
       color: i === 0 ? 'gold' : color,
     });
   }
-  emitBurst(state, x, y, color, 8, 48, 128, rng);
-  emitBurst(state, x, y, 'gold', 3, 28, 86, rng);
+  emitBurst(state, x, y, color, isHeavy ? 12 : 8, 48, isHeavy ? 148 : 128, rng);
+  emitBurst(state, x, y, 'gold', isHeavy ? 6 : 3, 28, 92, rng);
   pushSpark(state, {
     x,
     y,
     vx: 0,
     vy: 0,
-    life: 0.48,
-    maxLife: 0.48,
-    size: radius * 1.45,
+    life: isHeavy ? 0.62 : 0.48,
+    maxLife: isHeavy ? 0.62 : 0.48,
+    size: radius * (isHeavy ? 1.85 : 1.45),
     color,
     kind: 'ring',
   });
@@ -497,21 +855,48 @@ function createDrone(
   gutterTargetX: number,
   indexOffset: number,
   totalCount: number,
-  rng: () => number
+  rng: () => number,
+  archetypeOverride?: EnemyArchetype
 ): Drone {
   const entryY = randRange(rng, 96, Math.max(180, state.height * 0.76));
   const offsetY = (indexOffset - (totalCount - 1) * 0.5) * randRange(rng, 72, 108);
   const targetY = Math.max(96, Math.min(state.height - 84, entryY + offsetY));
   const startX = fromLeft ? -36 - indexOffset * 28 : state.width + 36 + indexOffset * 28;
   const exitX = fromLeft ? -56 : state.width + 56;
-  const shape: DroneShape = rng() < 0.52 ? 'saucer' : 'diamond';
-  const accent: Drone['accent'] = rng() < 0.62 ? 'cyan' : 'emerald';
-  const telegraphDuration = randRange(rng, 0.55, 0.78);
+  const archetype: EnemyArchetype =
+    archetypeOverride ?? (rng() < 0.52 ? 'interceptor' : 'scout');
+
+  const shape: DroneShape =
+    archetype === 'dreadnought'
+      ? 'tridrone'
+      : archetype === 'interceptor'
+      ? 'saucer'
+      : 'diamond';
+  const accent: Drone['accent'] =
+    archetype === 'dreadnought'
+      ? 'rose'
+      : archetype === 'interceptor'
+      ? 'cyan'
+      : 'emerald';
+  const radius = archetype === 'dreadnought' ? 18 : archetype === 'interceptor' ? 12 : 10;
+  const hp = archetype === 'dreadnought' ? 4 : archetype === 'interceptor' ? 2 : state.fullscreenPlay ? 1 : 2;
+  const telegraphDuration =
+    archetype === 'dreadnought' ? 0.88 : randRange(rng, 0.55, 0.78);
   const isCompact = state.width < 900;
+
+  const baseOrbit =
+    archetype === 'dreadnought'
+      ? isCompact
+        ? randRange(rng, 165, 220)
+        : randRange(rng, 250, 340)
+      : isCompact
+      ? randRange(rng, 130, 185)
+      : randRange(rng, 195, 275);
 
   return {
     id: state.nextId++,
     shape,
+    archetype,
     phase: 'enter',
     x: startX,
     y: entryY,
@@ -526,17 +911,37 @@ function createDrone(
     shotsRemaining: rng() < 0.55 ? 2 : 3,
     shotCooldown: randRange(rng, 0.25, 0.45),
     accent,
-    radius: shape === 'saucer' ? 12 : 10,
-    hp: 2,
+    radius,
+    hp,
+    maxHp: hp,
     hitFlash: 0,
     warpProgress: 0,
     spin: randRange(rng, 0, Math.PI * 2),
     orbitDir: rng() < 0.5 ? 1 : -1,
-    orbitRadius: isCompact ? randRange(rng, 130, 185) : randRange(rng, 195, 275),
+    orbitRadius: baseOrbit,
     skirmishTelegraph: 0,
-    skirmishTelegraphMax: 0.62,
+    skirmishTelegraphMax: archetype === 'dreadnought' ? 0.88 : 0.62,
     skirmishShotBurst: 0,
   };
+}
+
+export function spawnArchetypeDrone(
+  state: SkirmishState,
+  archetype: EnemyArchetype,
+  rng: () => number = Math.random
+): boolean {
+  const fromLeft = rng() < 0.5;
+  const targetX = fromLeft
+    ? randRange(rng, 68, Math.max(140, state.width * 0.28))
+    : randRange(rng, state.width - Math.max(140, state.width * 0.28), state.width - 68);
+  const drone = createDrone(state, fromLeft, targetX, 0, 1, rng, archetype);
+  drone.phaseTimer = 1.65;
+  drone.shotCooldown =
+    archetype === 'dreadnought'
+      ? randRange(rng, 1.3, 1.9)
+      : randRange(rng, 1.0, 1.6);
+  state.drones.push(drone);
+  return true;
 }
 
 export function spawnReplacementDrone(
@@ -553,7 +958,6 @@ export function spawnReplacementDrone(
       : randRange(rng, state.width - Math.max(96, state.width * 0.22), state.width - 48);
   const drone = createDrone(state, fromLeft, targetX, 0, 1, rng);
   if (state.mode === 'manual') {
-    // Slightly faster entry when replacing an active skirmish target
     drone.phaseTimer = 1.6;
     drone.shotCooldown = randRange(rng, 1.1, 1.7);
   }
@@ -644,10 +1048,14 @@ function updatePlayer(
     }
     state.manualIdleTimer = 0;
   } else if (state.mode === 'manual') {
-    state.manualIdleTimer += dt;
-    if (state.manualIdleTimer >= SKIRMISH_LIMITS.manualIdleTimeout) {
-      state.mode = 'auto';
+    if (state.fullscreenPlay) {
       state.manualIdleTimer = 0;
+    } else {
+      state.manualIdleTimer += dt;
+      if (state.manualIdleTimer >= SKIRMISH_LIMITS.manualIdleTimeout) {
+        state.mode = 'auto';
+        state.manualIdleTimer = 0;
+      }
     }
   }
 
@@ -705,6 +1113,9 @@ function updatePlayer(
     }
   }
 
+  const isManualThrusting = state.mode === 'manual' && Boolean(manualInput?.thrust);
+  player.thrustCharge = stepThrustCharge(player.thrustCharge, isManualThrusting, dt);
+
   let manualThrustLevel = 0;
   if (state.mode === 'manual' && manualInput) {
     const turnRate = 3.75;
@@ -713,10 +1124,11 @@ function updatePlayer(
     player.targetAngle = player.angle;
 
     if (manualInput.thrust) {
-      const thrustAccel = 295;
+      const rampFactor = getThrustRampFactor(player.thrustCharge);
+      const thrustAccel = 240 * rampFactor;
       ax += Math.cos(player.angle) * thrustAccel;
       ay += Math.sin(player.angle) * thrustAccel;
-      manualThrustLevel = 0.98;
+      manualThrustLevel = Math.max(0.45, player.thrustCharge);
     }
 
     if (manualInput.brake) {
@@ -737,14 +1149,16 @@ function updatePlayer(
     }
   }
 
-  // Integrate velocity with soft space drag
+  // Integrate velocity with soft space drag (gentler damping in manual for weighty inertia)
   player.vx += ax * dt;
   player.vy += ay * dt;
-  const damping = Math.exp((state.mode === 'manual' ? -1.2 : -1.55) * dt);
+  const damping = Math.exp((state.mode === 'manual' ? -0.92 : -1.55) * dt);
   player.vx *= damping;
   player.vy *= damping;
 
-  const maxSpeed = state.mode === 'manual' ? 275 : player.evadeTimer > 0 ? 185 : 92;
+  const easedCharge = player.thrustCharge * player.thrustCharge;
+  const maxSpeed =
+    state.mode === 'manual' ? 235 + 115 * easedCharge : player.evadeTimer > 0 ? 185 : 92;
   const speed = Math.hypot(player.vx, player.vy);
   if (speed > maxSpeed) {
     const s = maxSpeed / speed;
@@ -758,7 +1172,7 @@ function updatePlayer(
   // Soft elastic edge bounce so the ship stays visible inside viewport bounds
   const minX = 20;
   const maxX = Math.max(minX + 10, state.width - 20);
-  const minY = 76;
+  const minY = state.fullscreenPlay ? 64 : 76;
   const maxY = Math.max(minY + 10, state.height - 24);
   const bounce = 0.65;
 
@@ -806,7 +1220,7 @@ function updatePlayer(
     const tailX = player.x - Math.cos(player.angle) * 12;
     const tailY = player.y - Math.sin(player.angle) * 12;
     const spread = randRange(rng, -0.26, 0.26);
-    const puffSpeed = randRange(rng, 22, 46);
+    const puffSpeed = randRange(rng, 22, 46) + (isManualThrusting ? player.thrustCharge * 52 : 0);
     const life = randRange(rng, 0.28, 0.52);
     pushSpark(state, {
       x: tailX,
@@ -815,11 +1229,31 @@ function updatePlayer(
       vy: -Math.sin(player.angle + spread) * puffSpeed,
       life,
       maxLife: life,
-      size: randRange(rng, 1.4, 2.8),
-      color: player.evadeTimer > 0 || (state.mode === 'manual' && manualInput?.thrust) ? 'gold' : 'amber',
+      size: randRange(rng, 1.4, 2.8) + (isManualThrusting ? player.thrustCharge * 1.1 : 0),
+      color: player.evadeTimer > 0 || isManualThrusting ? 'gold' : 'amber',
       kind: 'puff',
     });
-    player.puffTimer = player.evadeTimer > 0 || (state.mode === 'manual' && manualInput?.thrust) ? 0.055 : 0.14;
+    if (isManualThrusting && player.thrustCharge > 0.45) {
+      const sparkSpread = randRange(rng, -0.34, 0.34);
+      const sparkSpeed = randRange(rng, 58, 128) * (0.65 + player.thrustCharge * 0.55);
+      const sparkLife = randRange(rng, 0.18, 0.34);
+      pushSpark(state, {
+        x: tailX,
+        y: tailY,
+        vx: -Math.cos(player.angle + sparkSpread) * sparkSpeed,
+        vy: -Math.sin(player.angle + sparkSpread) * sparkSpeed,
+        life: sparkLife,
+        maxLife: sparkLife,
+        size: randRange(rng, 1.1, 2.0),
+        color: player.thrustCharge > 0.72 ? 'gold' : 'amber',
+        kind: 'spark',
+      });
+    }
+    player.puffTimer = isManualThrusting
+      ? Math.max(0.032, 0.11 - 0.078 * player.thrustCharge)
+      : player.evadeTimer > 0
+      ? 0.055
+      : 0.14;
   }
 }
 
@@ -975,19 +1409,48 @@ function updateDrones(state: SkirmishState, dt: number, rng: () => number): void
       dr.x = Math.max(24, Math.min(state.width - 24, dr.x));
       dr.y = Math.max(82, Math.min(state.height - 28, dr.y));
 
-      // Telegraphed shot cycle so the player can read, dodge, and counter-fire
+      // Telegraphed shot cycle tailored to enemy archetype
       if (dr.skirmishTelegraph > 0) {
         dr.skirmishTelegraph -= dt;
         if (dr.skirmishTelegraph <= 0) {
           dr.skirmishTelegraph = 0;
-          dr.skirmishShotBurst = rng() < 0.45 ? 2 : 1;
-          dr.shotCooldown = 0.04;
+          if (dr.archetype === 'dreadnought') {
+            // Fire a telegraphed 3-way spread plasma volley
+            const baseAim = Math.atan2(player.y - dr.y, player.x - dr.x);
+            const spreadSpeed = randRange(rng, 200, 218);
+            for (const offset of [-0.22, 0, 0.22]) {
+              const a = baseAim + offset;
+              pushProjectile(state, {
+                id: state.nextId++,
+                owner: 'drone',
+                x: dr.x + Math.cos(a) * (dr.radius + 4),
+                y: dr.y + Math.sin(a) * (dr.radius + 4),
+                vx: Math.cos(a) * spreadSpeed,
+                vy: Math.sin(a) * spreadSpeed,
+                life: 2.8,
+                maxLife: 2.8,
+                accent: 'rose',
+              });
+            }
+            dr.skirmishShotBurst = 0;
+            dr.shotCooldown = randRange(rng, 2.15, 2.85);
+          } else if (dr.archetype === 'interceptor') {
+            dr.skirmishShotBurst = 2;
+            dr.shotCooldown = 0.04;
+          } else {
+            dr.skirmishShotBurst = 1;
+            dr.shotCooldown = 0.04;
+          }
         }
       } else if (dr.skirmishShotBurst > 0) {
         dr.shotCooldown -= dt;
         if (dr.shotCooldown <= 0) {
-          const aim = Math.atan2(player.y - dr.y, player.x - dr.x) + randRange(rng, -0.07, 0.07);
-          const speed = randRange(rng, 195, 228);
+          const jitter = dr.archetype === 'interceptor' ? 0.055 : 0.095;
+          const aim = Math.atan2(player.y - dr.y, player.x - dr.x) + randRange(rng, -jitter, jitter);
+          const speed =
+            dr.archetype === 'interceptor'
+              ? randRange(rng, 224, 248)
+              : randRange(rng, 168, 188);
           pushProjectile(state, {
             id: state.nextId++,
             owner: 'drone',
@@ -1000,12 +1463,22 @@ function updateDrones(state: SkirmishState, dt: number, rng: () => number): void
             accent: dr.accent,
           });
           dr.skirmishShotBurst -= 1;
-          dr.shotCooldown = dr.skirmishShotBurst > 0 ? 0.3 : randRange(rng, 1.55, 2.35);
+          dr.shotCooldown =
+            dr.skirmishShotBurst > 0
+              ? 0.24
+              : dr.archetype === 'interceptor'
+              ? randRange(rng, 1.55, 2.15)
+              : randRange(rng, 1.85, 2.55);
         }
       } else {
         dr.shotCooldown -= dt;
         if (dr.shotCooldown <= 0) {
-          const telegraphDur = randRange(rng, 0.52, 0.72);
+          const telegraphDur =
+            dr.archetype === 'dreadnought'
+              ? randRange(rng, 0.78, 0.92)
+              : dr.archetype === 'interceptor'
+              ? randRange(rng, 0.48, 0.62)
+              : randRange(rng, 0.56, 0.74);
           dr.skirmishTelegraph = telegraphDur;
           dr.skirmishTelegraphMax = telegraphDur;
         }
@@ -1026,8 +1499,88 @@ function updateDrones(state: SkirmishState, dt: number, rng: () => number): void
   }
 }
 
+function updateAsteroids(state: SkirmishState, dt: number, rng: () => number): void {
+  const { asteroids, player, drones } = state;
+  const playActive = state.fullscreenPlay;
+
+  for (const ast of asteroids) {
+    ast.hitFlash = Math.max(0, ast.hitFlash - dt * 3.8);
+    ast.x += ast.vx * dt;
+    ast.y += ast.vy * dt;
+    ast.angle = normalizeAngle(ast.angle + ast.vAngle * dt);
+
+    // Clean screen-edge wrapping with generous margin
+    const pad = ast.radius + 16;
+    if (ast.x < -pad) ast.x = state.width + pad;
+    else if (ast.x > state.width + pad) ast.x = -pad;
+    if (ast.y < -pad) ast.y = state.height + pad;
+    else if (ast.y > state.height + pad) ast.y = -pad;
+
+    // Solid bounce/deflection with player ship (no instant death or stuck overlapping)
+    const shipBounce = resolveCircleBounce(
+      player.x,
+      player.y,
+      player.vx,
+      player.vy,
+      SKIRMISH_LIMITS.shipRadius,
+      ast.x,
+      ast.y,
+      ast.vx,
+      ast.vy,
+      ast.radius,
+      0.78,
+      0.86
+    );
+    if (shipBounce.collided) {
+      player.x = shipBounce.x;
+      player.y = shipBounce.y;
+      player.vx = shipBounce.vx;
+      player.vy = shipBounce.vy;
+      ast.hitFlash = Math.max(ast.hitFlash, 0.72);
+      // Slight heavy recoil nudge on asteroid (capped so rocks drift steadily)
+      ast.vx -= shipBounce.nx * 10;
+      ast.vy -= shipBounce.ny * 10;
+      const aSpeed = Math.hypot(ast.vx, ast.vy);
+      const maxRockSpeed = playActive ? 46 : 16;
+      if (aSpeed > maxRockSpeed) {
+        ast.vx = (ast.vx / aSpeed) * maxRockSpeed;
+        ast.vy = (ast.vy / aSpeed) * maxRockSpeed;
+      }
+      const contactX = ast.x + shipBounce.nx * ast.radius;
+      const contactY = ast.y + shipBounce.ny * ast.radius;
+      emitBurst(state, contactX, contactY, 'amber', playActive ? 6 : 3, 28, 76, rng);
+      emitBurst(state, contactX, contactY, 'slate', playActive ? 4 : 2, 18, 56, rng);
+    }
+
+    // Keep drones smoothly deflected around solid asteroids during active skirmish
+    for (const dr of drones) {
+      if (dr.phase === 'warp' || dr.phase === 'enter') continue;
+      const drBounce = resolveCircleBounce(
+        dr.x,
+        dr.y,
+        dr.vx,
+        dr.vy,
+        dr.radius + 2,
+        ast.x,
+        ast.y,
+        ast.vx,
+        ast.vy,
+        ast.radius,
+        0.65,
+        0.85
+      );
+      if (drBounce.collided) {
+        dr.x = drBounce.x;
+        dr.y = drBounce.y;
+        dr.vx = drBounce.vx;
+        dr.vy = drBounce.vy;
+      }
+    }
+  }
+}
+
 function updateProjectiles(state: SkirmishState, dt: number, rng: () => number): void {
-  const { projectiles, drones, player } = state;
+  const { projectiles, drones, asteroids, player } = state;
 
   for (let i = projectiles.length - 1; i >= 0; i -= 1) {
     const p = projectiles[i];
@@ -1044,6 +1597,18 @@ function updateProjectiles(state: SkirmishState, dt: number, rng: () => number):
       p.y < -40 ||
       p.y > state.height + 40;
 
+    // Indestructible asteroids block and spark both player and drone shots
+    if (!remove) {
+      for (const ast of asteroids) {
+        if (distToSegment(ast.x, ast.y, prevX, prevY, p.x, p.y) <= ast.radius) {
+          ast.hitFlash = Math.max(ast.hitFlash, 0.9);
+          emitBurst(state, p.x, p.y, p.owner === 'player' ? 'gold' : 'slate', 4, 24, 68, rng);
+          remove = true;
+          break;
+        }
+      }
+    }
+
     if (!remove && p.owner === 'player') {
       for (let dIdx = drones.length - 1; dIdx >= 0; dIdx -= 1) {
         const dr = drones[dIdx];
@@ -1059,9 +1624,17 @@ function updateProjectiles(state: SkirmishState, dt: number, rng: () => number):
             emitWireframeShatter(state, dr.x, dr.y, dr.accent, dr.radius, rng);
             if (state.mode === 'manual') {
               drones.splice(dIdx, 1);
-              state.respawnTimers.push(
-                randRange(rng, SKIRMISH_LIMITS.respawnDelayMin, SKIRMISH_LIMITS.respawnDelayMax)
-              );
+              state.destroyedCount += 1;
+              state.score += getEnemyScoreValue(dr.archetype);
+              if (state.score > state.bestScore) {
+                state.bestScore = state.score;
+              }
+              if (!state.fullscreenPlay) {
+                state.wave = 1 + Math.floor(state.destroyedCount / 4);
+                state.respawnTimers.push(
+                  randRange(rng, SKIRMISH_LIMITS.respawnDelayMin, SKIRMISH_LIMITS.respawnDelayMax)
+                );
+              }
             } else {
               dr.phase = 'warp';
               dr.phaseTimer = 0.45;
@@ -1133,11 +1706,33 @@ export function stepSkirmishState(
   if (dt <= 0) return;
 
   state.time += dt;
+  if (state.waveBannerTimer > 0) {
+    state.waveBannerTimer = Math.max(0, state.waveBannerTimer - dt);
+  }
 
   updatePlayer(state, dt, rng, manualInput);
 
-  if (state.mode === 'manual') {
-    // Tick queued 1.5-2.5s replacement timers for destroyed drones
+  if (state.fullscreenPlay) {
+    state.respawnTimers.length = 0;
+    if (state.wavePhase === 'breather') {
+      state.waveBreatherTimer -= dt;
+      if (state.waveBreatherTimer <= 0) {
+        beginWave(state, state.wave + 1, rng);
+      }
+    } else {
+      if (state.waveQueue.length > 0 && state.drones.length < SKIRMISH_LIMITS.maxActiveDronesPlay) {
+        state.waveSpawnTimer -= dt;
+        if (state.waveSpawnTimer <= 0) {
+          const nextType = state.waveQueue.shift();
+          if (nextType) {
+            spawnArchetypeDrone(state, nextType, rng);
+          }
+          state.waveSpawnTimer = randRange(rng, 1.15, 1.85);
+        }
+      }
+    }
+  } else if (state.mode === 'manual') {
+    // Tick queued 1.5-2.5s replacement timers for destroyed drones (background PILOT mode)
     for (let i = state.respawnTimers.length - 1; i >= 0; i -= 1) {
       state.respawnTimers[i] -= dt;
       if (state.respawnTimers[i] <= 0) {
@@ -1145,7 +1740,6 @@ export function stepSkirmishState(
         spawnReplacementDrone(state, rng);
       }
     }
-    // If sky is completely empty with no replacements queued, spawn a wave quickly
     if (state.drones.length === 0 && state.respawnTimers.length === 0) {
       state.waveCooldown = Math.min(state.waveCooldown, 0.5) - dt;
       if (state.waveCooldown <= 0) {
@@ -1165,7 +1759,27 @@ export function stepSkirmishState(
   }
 
   updateDrones(state, dt, rng);
+  updateAsteroids(state, dt, rng);
   updateProjectiles(state, dt, rng);
+
+  if (
+    state.fullscreenPlay &&
+    state.wavePhase === 'active' &&
+    state.waveQueue.length === 0 &&
+    state.drones.length === 0
+  ) {
+    const bonus = getWaveClearBonus(state.wave);
+    state.score += bonus;
+    if (state.score > state.bestScore) {
+      state.bestScore = state.score;
+    }
+    state.wavePhase = 'breather';
+    state.waveBreatherTimer = SKIRMISH_LIMITS.waveBreatherDuration;
+    state.waveBannerTimer = SKIRMISH_LIMITS.waveBreatherDuration;
+    state.waveBannerText = `WAVE ${state.wave} CLEAR`;
+    state.waveBannerSubtext = `+${bonus} BONUS`;
+  }
+
   updateSparks(state, dt);
   updateShards(state, dt);
 }
