@@ -8,6 +8,8 @@ interface HeaderProps {
   onToggleFx: () => void;
   pilotMode: PilotMode;
   onTogglePilotMode: () => void;
+  sidEnabled: boolean;
+  onToggleSid: () => void;
 }
 
 const NAV_LINKS = [
@@ -22,6 +24,8 @@ export function Header({
   onToggleFx,
   pilotMode,
   onTogglePilotMode,
+  sidEnabled,
+  onToggleSid,
 }: HeaderProps) {
   const [menuOpen, setMenuOpen] = useState(false);
   const isManual = pilotMode === 'manual';
@@ -38,7 +42,7 @@ export function Header({
 
         <nav
           aria-label="Primary"
-          className="hidden md:flex items-center gap-7 text-sm font-medium text-[#9BB0C5]"
+          className="hidden md:flex items-center gap-4 lg:gap-7 text-sm font-medium text-[#9BB0C5]"
         >
           {NAV_LINKS.map((link) => (
             <a
@@ -82,7 +86,7 @@ export function Header({
             aria-pressed={fxEnabled}
             aria-label={`Toggle background arcade effects (currently ${fxEnabled ? 'on' : 'off'})`}
             data-testid="fx-toggle"
-            className={`hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1.5 font-mono text-[11px] font-medium rounded-md border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+            className={`hidden sm:inline-flex items-center gap-1.5 px-2 lg:px-2.5 py-1.5 font-mono text-[11px] font-medium rounded-md border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
               fxEnabled
                 ? 'text-[#E8DFCE] bg-[#16202C] border-[#2E4054] hover:border-[#F59E0B]/70'
                 : 'text-[#8FA4BA] bg-[#101720] border-[#1E2A38] hover:border-[#334457] hover:text-[#C7D4E2]'
@@ -99,8 +103,30 @@ export function Header({
 
           <button
             type="button"
+            onClick={onToggleSid}
+            aria-pressed={sidEnabled}
+            aria-label={`Toggle C64 SID background music (currently ${sidEnabled ? 'on' : 'off'})`}
+            title="Procedural C64 SID Web Audio soundtrack (faster tempo in PILOT mode)"
+            data-testid="sid-toggle"
+            className={`hidden sm:inline-flex items-center gap-1.5 px-2 lg:px-2.5 py-1.5 font-mono text-[11px] font-medium rounded-md border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              sidEnabled
+                ? 'text-[#7DD3FC] bg-[#38BDF8]/10 border-[#38BDF8]/45 hover:border-[#38BDF8]'
+                : 'text-[#8FA4BA] bg-[#101720] border-[#1E2A38] hover:border-[#334457] hover:text-[#C7D4E2]'
+            }`}
+          >
+            <span
+              aria-hidden="true"
+              className={`w-1.5 h-1.5 rounded-full transition-colors ${
+                sidEnabled ? 'bg-[#38BDF8]' : 'bg-[#4C5F73]'
+              }`}
+            />
+            SID: {sidEnabled ? 'ON' : 'OFF'}
+          </button>
+
+          <button
+            type="button"
             onClick={onOpenManage}
-            className="hidden sm:inline-flex items-center justify-center px-4 py-2 text-sm font-semibold text-[#0D1218] bg-[#F59E0B] rounded-lg hover:bg-[#FBBF24] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            className="hidden sm:inline-flex items-center justify-center px-3 lg:px-4 py-2 text-sm font-semibold text-[#0D1218] bg-[#F59E0B] rounded-lg hover:bg-[#FBBF24] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
             Manage Apps
           </button>
@@ -139,6 +165,17 @@ export function Header({
               <span>Background FX</span>
               <span className={fxEnabled ? 'text-[#34D399]' : 'text-[#8FA4BA]'}>
                 {fxEnabled ? 'ON' : 'OFF'}
+              </span>
+            </button>
+            <button
+              type="button"
+              onClick={onToggleSid}
+              aria-pressed={sidEnabled}
+              className="inline-flex items-center justify-between py-2.5 text-sm font-mono text-[#C7D4E2] hover:text-[#F2F6FA] cursor-pointer"
+            >
+              <span>SID Music</span>
+              <span className={sidEnabled ? 'text-[#38BDF8]' : 'text-[#8FA4BA]'}>
+                {sidEnabled ? 'ON' : 'OFF'}
               </span>
             </button>
             {fxEnabled && (

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { AboutFooter } from './components/AboutFooter';
 import { AppDetailModal } from './components/AppDetailModal';
 import { AppsSection } from './components/AppsSection';
@@ -8,6 +8,11 @@ import { HostingDrawer } from './components/HostingDrawer';
 import { ManageAppsModal } from './components/ManageAppsModal';
 import { SkirmishCanvas } from './components/SkirmishCanvas';
 import { SpotlightSection } from './components/SpotlightSection';
+import {
+  SID_STORAGE_KEY,
+  createSidMusicEngine,
+  readStoredSidPreference,
+} from './audio/sidMusic.js';
 import { apps as sourceApps } from './data/apps.js';
 import type { FilterCategory, PortfolioApp } from './types';
 import {
@@ -68,10 +73,20 @@ function loadInitialFxEnabled(): boolean {
   }
 }
 
+function loadInitialSidEnabled(): boolean {
+  try {
+    return readStoredSidPreference(window.localStorage.getItem(SID_STORAGE_KEY));
+  } catch {
+    return false;
+  }
+}
+
 export default function App() {
   const [apps, setApps] = useState<PortfolioApp[]>(loadInitialApps);
   const [fxEnabled, setFxEnabled] = useState<boolean>(loadInitialFxEnabled);
+  const [sidEnabled, setSidEnabled] = useState<boolean>(loadInitialSidEnabled);
   const [pilotMode, setPilotMode] = useState<PilotMode>('auto');
+  const sidEngineRef = useRef<ReturnType<typeof createSidMusicEngine> | null>(null);
   const [activeCategory, setActiveCategory] = useState<FilterCategory>('All');
   const [query, setQuery] = useState('');
   const [selectedIndex, setSelectedIndex] = useState<number | null>(null);
@@ -107,6 +122,52 @@ export default function App() {
     return () => mq.removeEventListener('change', handleChange);
   }, []);
 
+  // Initialize SID music controller without autoplaying on load
+  useEffect(() => {
+    const engine = createSidMusicEngine();
+    sidEngineRef.current = engine;
+    engine.setMode(pilotMode);
+    engine.setHidden(document.hidden);
+
+    const handleVisibility = () => {
+      engine.setHidden(document.hidden);
+    };
+    document.addEventListener('visibilitychange', handleVisibility);
+
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibility);
+      engine.dispose();
+      sidEngineRef.current = null;
+    };
+    // Intentionally initialize engine once on mount; mode updates in dedicated effect below
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Sync AUTO vs PILOT tempo/filter shift smoothly into SID engine
+  useEffect(() => {
+    sidEngineRef.current?.setMode(pilotMode);
+  }, [pilotMode]);
+
+  // If a returning visitor previously saved SID: ON, arm playback only on first user gesture
+  useEffect(() => {
+    if (!sidEnabled) return;
+    const unlock = (event: Event) => {
+      const target = event.target as HTMLElement | null;
+      if (target?.closest?.('[data-testid="sid-toggle"]')) return;
+      sidEngineRef.current?.setEnabled(true);
+      sidEngineRef.current?.unlockFromGesture();
+    };
+    const state = sidEngineRef.current?.getState();
+    if (state && state.contextState === 'running') return;
+
+    window.addEventListener('pointerdown', unlock, { once: true, passive: true });
+    window.addEventListener('keydown', unlock, { once: true, passive: true });
+    return () => {
+      window.removeEventListener('pointerdown', unlock);
+      window.removeEventListener('keydown', unlock);
+    };
+  }, [sidEnabled]);
+
   const handleToggleFx = () => {
     setFxEnabled((prev) => {
       const next = !prev;
@@ -115,6 +176,19 @@ export default function App() {
       }
       try {
         window.localStorage.setItem(FX_STORAGE_KEY, next ? 'on' : 'off');
+      } catch {
+        // Ignore storage errors.
+      }
+      return next;
+    });
+  };
+
+  const handleToggleSid = () => {
+    setSidEnabled((prev) => {
+      const next = !prev;
+      sidEngineRef.current?.setEnabled(next);
+      try {
+        window.localStorage.setItem(SID_STORAGE_KEY, next ? 'on' : 'off');
       } catch {
         // Ignore storage errors.
       }
@@ -201,6 +275,8 @@ export default function App() {
         onToggleFx={handleToggleFx}
         pilotMode={pilotMode}
         onTogglePilotMode={handleTogglePilotMode}
+        sidEnabled={sidEnabled}
+        onToggleSid={handleToggleSid}
       />
 
       <main className="relative z-10 flex-1">
