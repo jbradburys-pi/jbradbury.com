@@ -11,7 +11,7 @@ export function Hero({ totalApps, publishedCount }: HeroProps) {
   return (
     <section
       id="top"
-      className="border-b border-[#1E2A38] bg-[#0D1218] relative overflow-hidden"
+      className="border-b border-[#1E2A38] bg-transparent relative overflow-hidden"
     >
       <div
         aria-hidden="true"

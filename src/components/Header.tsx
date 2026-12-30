@@ -3,6 +3,8 @@ import { useState } from 'react';
 
 interface HeaderProps {
   onOpenManage: () => void;
+  fxEnabled: boolean;
+  onToggleFx: () => void;
 }
 
 const NAV_LINKS = [
@@ -11,12 +13,12 @@ const NAV_LINKS = [
   { href: '#hosting-drawer', label: 'Hosting' },
 ];
 
-export function Header({ onOpenManage }: HeaderProps) {
+export function Header({ onOpenManage, fxEnabled, onToggleFx }: HeaderProps) {
   const [menuOpen, setMenuOpen] = useState(false);
 
   return (
     <header className="sticky top-0 z-40 bg-[#0D1218]/92 backdrop-blur-md border-b border-[#1E2A38]">
-      <div className="max-w-6xl mx-auto px-6 h-16 flex items-center justify-between gap-8">
+      <div className="max-w-6xl mx-auto px-6 h-16 flex items-center justify-between gap-6">
         <a
           href="#top"
           className="font-display text-lg font-bold tracking-tight text-[#F2F6FA] whitespace-nowrap shrink-0 hover:text-[#F59E0B] transition-colors"
@@ -39,7 +41,28 @@ export function Header({ onOpenManage }: HeaderProps) {
           ))}
         </nav>
 
-        <div className="flex items-center gap-3 shrink-0">
+        <div className="flex items-center gap-2.5 shrink-0">
+          <button
+            type="button"
+            onClick={onToggleFx}
+            aria-pressed={fxEnabled}
+            aria-label={`Toggle background arcade effects (currently ${fxEnabled ? 'on' : 'off'})`}
+            data-testid="fx-toggle"
+            className={`hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1.5 font-mono text-[11px] font-medium rounded-md border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              fxEnabled
+                ? 'text-[#E8DFCE] bg-[#16202C] border-[#2E4054] hover:border-[#F59E0B]/70'
+                : 'text-[#8FA4BA] bg-[#101720] border-[#1E2A38] hover:border-[#334457] hover:text-[#C7D4E2]'
+            }`}
+          >
+            <span
+              aria-hidden="true"
+              className={`w-1.5 h-1.5 rounded-full transition-colors ${
+                fxEnabled ? 'bg-[#34D399]' : 'bg-[#4C5F73]'
+              }`}
+            />
+            FX {fxEnabled ? 'ON' : 'OFF'}
+          </button>
+
           <button
             type="button"
             onClick={onOpenManage}
@@ -73,6 +96,17 @@ export function Header({ onOpenManage }: HeaderProps) {
                 {link.label}
               </a>
             ))}
+            <button
+              type="button"
+              onClick={onToggleFx}
+              aria-pressed={fxEnabled}
+              className="mt-1 inline-flex items-center justify-between py-2.5 text-sm font-mono text-[#C7D4E2] hover:text-[#F2F6FA] border-t border-[#1E2A38] cursor-pointer"
+            >
+              <span>Background FX</span>
+              <span className={fxEnabled ? 'text-[#34D399]' : 'text-[#8FA4BA]'}>
+                {fxEnabled ? 'ON' : 'OFF'}
+              </span>
+            </button>
             <button
               type="button"
               onClick={() => {

@@ -35,7 +35,7 @@ export function HostingDrawer({
   return (
     <section
       id="hosting-drawer"
-      className="border-t border-[#1E2A38] bg-[#0B1016]"
+      className="relative z-10 border-t border-[#1E2A38] bg-[#0B1016]/88 backdrop-blur-[2px]"
     >
       <div className="max-w-6xl mx-auto px-6 py-6">
         <button

@@ -3,7 +3,7 @@ import { DOMAIN_NAME, GITHUB_PROFILE_URL } from '../utils/appCatalog';
 
 export function AboutFooter() {
   return (
-    <footer className="border-t border-[#1E2A38] bg-[#090E13] py-8">
+    <footer className="relative z-10 border-t border-[#1E2A38] bg-[#090E13]/92 backdrop-blur-[2px] py-8">
       <div className="max-w-6xl mx-auto px-6 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 text-sm text-[#8FA4BA]">
         <p>© 2026 {DOMAIN_NAME}</p>
         <a

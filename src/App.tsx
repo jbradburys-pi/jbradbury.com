@@ -6,6 +6,7 @@ import { Header } from './components/Header';
 import { Hero } from './components/Hero';
 import { HostingDrawer } from './components/HostingDrawer';
 import { ManageAppsModal } from './components/ManageAppsModal';
+import { SkirmishCanvas } from './components/SkirmishCanvas';
 import { SpotlightSection } from './components/SpotlightSection';
 import { apps as sourceApps } from './data/apps.js';
 import type { FilterCategory, PortfolioApp } from './types';
@@ -16,6 +17,7 @@ import {
   getSpotlightApps,
   normalizeApps,
 } from './utils/appCatalog';
+import { FX_STORAGE_KEY, readStoredFxPreference } from './utils/skirmishEngine';
 
 const LEGACY_KEYS = [
   'jbradbury_apps_catalog_v1',
@@ -49,8 +51,22 @@ function loadInitialApps(): PortfolioApp[] {
   return SOURCE_APPS;
 }
 
+function loadInitialFxEnabled(): boolean {
+  try {
+    const prefersReduced =
+      typeof window !== 'undefined' &&
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const stored = window.localStorage.getItem(FX_STORAGE_KEY);
+    return readStoredFxPreference(stored, prefersReduced);
+  } catch {
+    return false;
+  }
+}
+
 export default function App() {
   const [apps, setApps] = useState<PortfolioApp[]>(loadInitialApps);
+  const [fxEnabled, setFxEnabled] = useState<boolean>(loadInitialFxEnabled);
   const [activeCategory, setActiveCategory] = useState<FilterCategory>('All');
   const [query, setQuery] = useState('');
   const [selectedIndex, setSelectedIndex] = useState<number | null>(null);
@@ -68,6 +84,35 @@ export default function App() {
       // Ignore quota errors.
     }
   }, [apps]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+    const mq = window.matchMedia('(prefers-reduced-motion: reduce)');
+    const handleChange = (event: MediaQueryListEvent) => {
+      try {
+        const stored = window.localStorage.getItem(FX_STORAGE_KEY);
+        if (stored !== 'on' && stored !== 'off') {
+          setFxEnabled(!event.matches);
+        }
+      } catch {
+        setFxEnabled(!event.matches);
+      }
+    };
+    mq.addEventListener('change', handleChange);
+    return () => mq.removeEventListener('change', handleChange);
+  }, []);
+
+  const handleToggleFx = () => {
+    setFxEnabled((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem(FX_STORAGE_KEY, next ? 'on' : 'off');
+      } catch {
+        // Ignore storage errors.
+      }
+      return next;
+    });
+  };
 
   const spotlightApps = useMemo(() => getSpotlightApps(apps), [apps]);
   const filteredApps = useMemo(
@@ -131,10 +176,16 @@ export default function App() {
   };
 
   return (
-    <div className="min-h-screen flex flex-col bg-[#0D1218] text-[#F2F6FA]">
-      <Header onOpenManage={openManageList} />
+    <div className="relative min-h-screen flex flex-col text-[#F2F6FA]">
+      <SkirmishCanvas enabled={fxEnabled} />
 
-      <main className="flex-1">
+      <Header
+        onOpenManage={openManageList}
+        fxEnabled={fxEnabled}
+        onToggleFx={handleToggleFx}
+      />
+
+      <main className="relative z-10 flex-1">
         <Hero totalApps={apps.length} publishedCount={spotlightApps.length} />
         <SpotlightSection apps={spotlightApps} onSelectApp={handleSelectApp} />
         <AppsSection
