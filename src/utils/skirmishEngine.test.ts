@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  MAX_DIFFICULTY_LEVEL,
+  POWER_DROP_LIFETIME,
   SKIRMISH_LIMITS,
   clampDt,
   createEmptyManualInput,
@@ -21,7 +23,9 @@ import {
   resetArcadeStats,
   resizeSkirmishState,
   resolveCircleBounce,
+  selectPlayLevel,
   spawnArchetypeDrone,
+  spawnPowerDrop,
   spawnDroneWave,
   startPlaySession,
   stepSkirmishState,
@@ -475,6 +479,7 @@ test('escalating wave compositions, dreadnought spread volleys, tiered scores, a
   assert.equal(getEnemyScoreValue('scout'), 100);
   assert.equal(getEnemyScoreValue('interceptor'), 250);
   assert.equal(getEnemyScoreValue('dreadnought'), 500);
+  assert.equal(getEnemyScoreValue('gunship'), 450);
 
   const w1 = getWaveComposition(1);
   const w2 = getWaveComposition(2);
@@ -482,6 +487,12 @@ test('escalating wave compositions, dreadnought spread volleys, tiered scores, a
   assert.ok(w1.every((t) => t === 'scout'));
   assert.ok(w2.includes('interceptor') && w2.length > w1.length);
   assert.ok(w3.includes('dreadnought') && w3.length > w2.length);
+  const maxLevelWave = getWaveComposition(MAX_DIFFICULTY_LEVEL);
+  assert.equal(maxLevelWave.length, 13);
+  assert.deepEqual(
+    new Set(maxLevelWave),
+    new Set(['scout', 'interceptor', 'dreadnought', 'bomber', 'phantom', 'gunship'])
+  );
 
   // Confirm Dreadnought fires a 3-way spread plasma volley when telegraph finishes
   const rng = createSeededRng(505);
@@ -503,6 +514,125 @@ test('escalating wave compositions, dreadnought spread volleys, tiered scores, a
   dread.skirmishTelegraphMax = 0.88;
   stepSkirmishState(state, 0.04, rng, createEmptyManualInput());
   assert.equal(state.projectiles.filter((p) => p.owner === 'drone' && p.accent === 'rose').length, 3);
+});
+
+test('levels can be selected directly, scale enemy health, and cap progression at level 10', () => {
+  const rng = createSeededRng(606);
+  const state = createInitialSkirmishState(1200, 800, rng);
+  startPlaySession(state, 0, rng, 5);
+  assert.equal(state.wave, 5);
+
+  state.projectiles.push({
+    id: state.nextId++,
+    owner: 'player',
+    x: 50,
+    y: 50,
+    vx: 0,
+    vy: 0,
+    life: 1,
+    maxLife: 1,
+    accent: 'amber',
+  });
+  spawnPowerDrop(state, 50, 50, rng);
+  selectPlayLevel(state, 2, rng);
+  assert.equal(state.wave, 2);
+  assert.equal(state.projectiles.length, 0);
+  assert.equal(state.powerDrops.length, 0);
+
+  spawnArchetypeDrone(state, 'scout', rng);
+  assert.equal(state.drones.at(-1)?.maxHp, 2);
+  selectPlayLevel(state, MAX_DIFFICULTY_LEVEL, rng);
+  spawnArchetypeDrone(state, 'scout', rng);
+  assert.equal(state.drones.at(-1)?.maxHp, MAX_DIFFICULTY_LEVEL);
+  selectPlayLevel(state, 99, rng);
+  assert.equal(state.wave, MAX_DIFFICULTY_LEVEL);
+  state.drones = [];
+  state.wavePhase = 'breather';
+  state.waveBreatherTimer = 0.01;
+  stepSkirmishState(state, 0.02, rng, createEmptyManualInput());
+  assert.equal(state.wave, MAX_DIFFICULTY_LEVEL);
+});
+
+test('weapon drops require thrust to collect and expire after 30 seconds', () => {
+  const rng = createSeededRng(607);
+  const state = createInitialSkirmishState(1200, 800, rng);
+  startPlaySession(state, 0, rng);
+  state.asteroids = [];
+  state.drones = [];
+  const drop = spawnPowerDrop(state, state.player.x, state.player.y, rng);
+  assert.equal(drop.life, POWER_DROP_LIFETIME);
+
+  const idle = createEmptyManualInput();
+  stepSkirmishState(state, 0.04, rng, idle);
+  assert.equal(state.player.weapon, null);
+  assert.equal(state.powerDrops.length, 1);
+
+  const thrust = { ...idle, thrust: true };
+  stepSkirmishState(state, 0.04, rng, thrust);
+  assert.equal(state.player.weapon, drop.weapon);
+  assert.equal(state.player.weaponTimer, POWER_DROP_LIFETIME);
+  assert.equal(state.powerDrops.length, 0);
+
+  state.player.weaponTimer = 0.04;
+  stepSkirmishState(state, 0.05, rng, idle);
+  assert.equal(state.player.weapon, null);
+
+  const expiringDrop = spawnPowerDrop(state, 100, 100, rng);
+  expiringDrop.life = 0.04;
+  stepSkirmishState(state, 0.05, rng, idle);
+  assert.equal(state.powerDrops.length, 0);
+});
+
+test('spread, rapid, and heavy pickups change the player firing pattern and damage', () => {
+  const rng = createSeededRng(608);
+  const spreadState = createInitialSkirmishState(1200, 800, rng);
+  startPlaySession(spreadState, 0, rng);
+  spreadState.asteroids = [];
+  spreadState.drones = [];
+  spreadState.player.weapon = 'spread';
+  spreadState.player.weaponTimer = 30;
+  spreadState.player.fireCooldown = 0;
+  stepSkirmishState(
+    spreadState,
+    0.03,
+    rng,
+    { ...createEmptyManualInput(), fire: true }
+  );
+  assert.equal(spreadState.projectiles.filter((projectile) => projectile.owner === 'player').length, 5);
+
+  const rapidState = createInitialSkirmishState(1200, 800, rng);
+  startPlaySession(rapidState, 0, rng);
+  rapidState.asteroids = [];
+  rapidState.drones = [];
+  rapidState.player.weapon = 'rapid';
+  rapidState.player.weaponTimer = 30;
+  rapidState.player.fireCooldown = 0;
+  stepSkirmishState(
+    rapidState,
+    0.03,
+    rng,
+    { ...createEmptyManualInput(), fire: true }
+  );
+  assert.equal(rapidState.projectiles.filter((projectile) => projectile.owner === 'player').length, 1);
+  assert.equal(rapidState.player.fireCooldown, 0.1);
+
+  const heavyState = createInitialSkirmishState(1200, 800, rng);
+  startPlaySession(heavyState, 0, rng);
+  heavyState.asteroids = [];
+  heavyState.drones = [];
+  heavyState.player.weapon = 'heavy';
+  heavyState.player.weaponTimer = 30;
+  heavyState.player.fireCooldown = 0;
+  stepSkirmishState(
+    heavyState,
+    0.03,
+    rng,
+    { ...createEmptyManualInput(), fire: true }
+  );
+  assert.equal(
+    heavyState.projectiles.find((projectile) => projectile.owner === 'player')?.damage,
+    3
+  );
 });
 
 test('analog twin-stick thrust, aim, gyro steering, auto-fire, and step events work', () => {

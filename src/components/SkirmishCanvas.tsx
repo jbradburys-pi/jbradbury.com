@@ -9,6 +9,7 @@ import {
   isScrollKey,
   mapKeyToControl,
   resizeSkirmishState,
+  selectPlayLevel,
   startPlaySession,
   stepSkirmishState,
   type Asteroid,
@@ -16,6 +17,8 @@ import {
   type ManualInput,
   type PilotMode,
   type PlayerShip,
+  type PlayerWeapon,
+  type PowerDrop,
   type Projectile,
   type SkirmishState,
   type Spark,
@@ -30,6 +33,8 @@ export interface ArcadeHudStats {
   wave: number;
   bannerText: string;
   bannerSubtext: string;
+  weapon: PlayerWeapon | null;
+  weaponTimeRemaining: number;
 }
 
 interface SkirmishCanvasProps {
@@ -38,6 +43,7 @@ interface SkirmishCanvasProps {
   onPilotModeChange: (mode: PilotMode) => void;
   playMode?: boolean;
   initialBestScore?: number;
+  selectedLevel?: number;
   touchInputRef?: MutableRefObject<ManualInput>;
   shipScreenPosRef?: MutableRefObject<{ x: number; y: number }>;
   hapticsEnabled?: boolean;
@@ -191,6 +197,39 @@ function drawProjectiles(ctx: CanvasRenderingContext2D, projectiles: Projectile[
     ctx.moveTo(tailX, tailY);
     ctx.lineTo(p.x, p.y);
     ctx.stroke();
+  }
+}
+
+function drawPowerDrops(ctx: CanvasRenderingContext2D, drops: PowerDrop[], time: number): void {
+  const weaponStyles: Record<PlayerWeapon, { rgb: string; label: string }> = {
+    spread: { rgb: PALETTE.cyan, label: 'S' },
+    rapid: { rgb: PALETTE.emerald, label: 'R' },
+    heavy: { rgb: PALETTE.rose, label: 'H' },
+  };
+
+  for (const drop of drops) {
+    const { rgb, label } = weaponStyles[drop.weapon];
+    const pulse = 0.75 + 0.25 * Math.sin(time * 5 + drop.id);
+    const radius = 10 + pulse;
+    ctx.save();
+    ctx.strokeStyle = rgba(rgb, 0.28);
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.arc(drop.x, drop.y, radius + 2, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.fillStyle = 'rgba(13, 18, 24, 0.94)';
+    ctx.beginPath();
+    ctx.arc(drop.x, drop.y, radius, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = rgba(rgb, 0.92);
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+    ctx.fillStyle = rgba(rgb, 0.98);
+    ctx.font = 'bold 10px monospace';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(label, drop.x, drop.y + 0.5);
+    ctx.restore();
   }
 }
 
@@ -452,6 +491,66 @@ function drawDrone(
     ctx.beginPath();
     ctx.arc(0, 0, 2.8, 0, Math.PI * 2);
     ctx.fill();
+  } else if (drone.shape === 'hexagon') {
+    ctx.rotate(drone.spin * 0.32);
+    ctx.beginPath();
+    for (let i = 0; i < 6; i += 1) {
+      const angle = (Math.PI * 2 * i) / 6;
+      const x = Math.cos(angle) * 15;
+      const y = Math.sin(angle) * 15;
+      if (i === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    }
+    ctx.closePath();
+    ctx.fillStyle = 'rgba(20, 14, 22, 0.78)';
+    ctx.fill();
+    ctx.strokeStyle = rgba(strokeRgb, alpha * 0.9);
+    ctx.lineWidth = 1.6;
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(0, 0, 4, 0, Math.PI * 2);
+    ctx.fillStyle = rgba(PALETTE.gold, alpha * 0.72);
+    ctx.fill();
+  } else if (drone.shape === 'needle') {
+    ctx.rotate(drone.spin * 0.45);
+    ctx.beginPath();
+    ctx.moveTo(0, -16);
+    ctx.lineTo(7, -1);
+    ctx.lineTo(4, 12);
+    ctx.lineTo(0, 8);
+    ctx.lineTo(-4, 12);
+    ctx.lineTo(-7, -1);
+    ctx.closePath();
+    ctx.fillStyle = 'rgba(13, 18, 24, 0.76)';
+    ctx.fill();
+    ctx.strokeStyle = rgba(strokeRgb, alpha * 0.9);
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(0, -7);
+    ctx.lineTo(0, 7);
+    ctx.strokeStyle = rgba(PALETTE.gold, alpha * 0.7);
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+  } else if (drone.shape === 'wing') {
+    ctx.rotate(Math.sin(drone.spin) * 0.1);
+    ctx.beginPath();
+    ctx.moveTo(-17, -7);
+    ctx.lineTo(-3, -4);
+    ctx.lineTo(0, -10);
+    ctx.lineTo(3, -4);
+    ctx.lineTo(17, -7);
+    ctx.lineTo(10, 3);
+    ctx.lineTo(5, 2);
+    ctx.lineTo(0, 10);
+    ctx.lineTo(-5, 2);
+    ctx.lineTo(-10, 3);
+    ctx.closePath();
+    ctx.fillStyle = 'rgba(13, 18, 24, 0.76)';
+    ctx.fill();
+    ctx.strokeStyle = rgba(strokeRgb, alpha * 0.9);
+    ctx.lineWidth = 1.6;
+    ctx.stroke();
   } else {
     // Diamond vector drone (Scout)
     ctx.rotate(Math.sin(drone.spin) * 0.14);
@@ -510,6 +609,7 @@ function renderSkirmish(ctx: CanvasRenderingContext2D, state: SkirmishState): vo
   drawSparks(ctx, state.sparks);
   drawShards(ctx, state.shards);
   drawProjectiles(ctx, state.projectiles);
+  drawPowerDrops(ctx, state.powerDrops, state.time);
   for (const drone of state.drones) {
     drawDrone(ctx, drone, state.player, state.time);
   }
@@ -522,6 +622,7 @@ export function SkirmishCanvas({
   onPilotModeChange,
   playMode = false,
   initialBestScore = 0,
+  selectedLevel = 1,
   touchInputRef,
   shipScreenPosRef,
   hapticsEnabled = true,
@@ -539,6 +640,8 @@ export function SkirmishCanvas({
   const playModeRef = useRef<boolean>(playMode);
   const hapticsEnabledRef = useRef<boolean>(hapticsEnabled);
   const initialBestScoreRef = useRef<number>(initialBestScore);
+  const selectedLevelRef = useRef<number>(selectedLevel);
+  selectedLevelRef.current = selectedLevel;
   const lastReportedModeRef = useRef<PilotMode>(pilotMode);
   const lastReportedHudKeyRef = useRef<string>('');
   const lastReportedChargeRef = useRef<number>(-1);
@@ -584,19 +687,21 @@ export function SkirmishCanvas({
     if (!sim) return;
 
     if (playMode && !wasPlayMode) {
-      startPlaySession(sim, initialBestScoreRef.current);
+      startPlaySession(sim, initialBestScoreRef.current, Math.random, selectedLevelRef.current);
       lastReportedModeRef.current = 'manual';
       const bannerText = sim.waveBannerTimer > 0 ? sim.waveBannerText : '';
       const bannerSubtext = sim.waveBannerTimer > 0 ? sim.waveBannerSubtext : '';
-      lastReportedHudKeyRef.current = `0|${sim.bestScore}|0|1|${bannerText}|${bannerSubtext}`;
+      lastReportedHudKeyRef.current = `0|${sim.bestScore}|0|${sim.wave}|${bannerText}|${bannerSubtext}|${sim.player.weapon}|${Math.ceil(sim.player.weaponTimer)}`;
       lastReportedChargeRef.current = 0;
       hudStatsCallbackRef.current?.({
         score: 0,
         bestScore: sim.bestScore,
         destroyedCount: 0,
-        wave: 1,
+        wave: sim.wave,
         bannerText,
         bannerSubtext,
+        weapon: sim.player.weapon,
+        weaponTimeRemaining: sim.player.weaponTimer,
       });
       thrustChargeCallbackRef.current?.(0);
     } else if (!playMode && wasPlayMode) {
@@ -611,6 +716,13 @@ export function SkirmishCanvas({
       thrustChargeCallbackRef.current?.(0);
     }
   }, [playMode, touchInputRef]);
+
+  useEffect(() => {
+    const sim = stateRef.current;
+    if (playModeRef.current && sim?.fullscreenPlay && sim.wave !== selectedLevel) {
+      selectPlayLevel(sim, selectedLevel);
+    }
+  }, [selectedLevel]);
 
   // Reflect explicit header/button mode toggles into simulation state
   useEffect(() => {
@@ -699,7 +811,8 @@ export function SkirmishCanvas({
       if (!playModeRef.current) return;
       const bannerText = sim.waveBannerTimer > 0 ? sim.waveBannerText : '';
       const bannerSubtext = sim.waveBannerTimer > 0 ? sim.waveBannerSubtext : '';
-      const hudKey = `${sim.score}|${sim.bestScore}|${sim.destroyedCount}|${sim.wave}|${bannerText}|${bannerSubtext}`;
+      const weaponSeconds = Math.ceil(sim.player.weaponTimer);
+      const hudKey = `${sim.score}|${sim.bestScore}|${sim.destroyedCount}|${sim.wave}|${bannerText}|${bannerSubtext}|${sim.player.weapon}|${weaponSeconds}`;
       if (hudKey !== lastReportedHudKeyRef.current) {
         lastReportedHudKeyRef.current = hudKey;
         hudStatsCallbackRef.current?.({
@@ -709,6 +822,8 @@ export function SkirmishCanvas({
           wave: sim.wave,
           bannerText,
           bannerSubtext,
+          weapon: sim.player.weapon,
+          weaponTimeRemaining: sim.player.weaponTimer,
         });
       }
       const roundedCharge = Math.round(sim.player.thrustCharge * 1000) / 1000;

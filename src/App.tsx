@@ -26,6 +26,7 @@ import {
 import {
   BEST_SCORE_STORAGE_KEY,
   FX_STORAGE_KEY,
+  MAX_DIFFICULTY_LEVEL,
   createEmptyManualInput,
   readStoredBestScore,
   readStoredFxPreference,
@@ -166,6 +167,7 @@ export default function App() {
   const [selectedTrackId, setSelectedTrackId] = useState<string>(loadInitialTrackId);
   const [pilotMode, setPilotMode] = useState<PilotMode>('auto');
   const [playMode, setPlayMode] = useState(false);
+  const [selectedLevel, setSelectedLevel] = useState(1);
   const [bestScore, setBestScore] = useState<number>(loadInitialBestScore);
   const [hudStats, setHudStats] = useState<ArcadeHudStats>(() => ({
     score: 0,
@@ -174,6 +176,8 @@ export default function App() {
     wave: 1,
     bannerText: '',
     bannerSubtext: '',
+    weapon: null,
+    weaponTimeRemaining: 0,
   }));
   const playModeRef = useRef<boolean>(false);
   const touchInputRef = useRef<ManualInput>(createEmptyManualInput());
@@ -464,6 +468,7 @@ export default function App() {
 
   const handleHudStatsChange = useCallback((stats: ArcadeHudStats) => {
     setHudStats(stats);
+    setSelectedLevel(stats.wave);
     setBestScore((prev) => {
       if (stats.bestScore > prev) {
         try {
@@ -484,9 +489,11 @@ export default function App() {
       score: 0,
       bestScore,
       destroyedCount: 0,
-      wave: 1,
-      bannerText: 'WAVE 1',
+      wave: selectedLevel,
+      bannerText: `WAVE ${selectedLevel}`,
       bannerSubtext: 'SCOUT PATROL',
+      weapon: null,
+      weaponTimeRemaining: 0,
     });
     setPilotMode('manual');
     setPlayMode(true);
@@ -503,7 +510,7 @@ export default function App() {
     } catch {
       // Ignore fullscreen permission errors.
     }
-  }, [bestScore]);
+  }, [bestScore, selectedLevel]);
 
   const handleSelectControlScheme = useCallback((scheme: MobileControlScheme) => {
     setControlScheme(scheme);
@@ -562,6 +569,8 @@ export default function App() {
       wave: 1,
       bannerText: '',
       bannerSubtext: '',
+      weapon: null,
+      weaponTimeRemaining: 0,
     }));
     if (thrustBarRef.current) {
       thrustBarRef.current.style.transform = 'scaleX(0)';
@@ -662,6 +671,7 @@ export default function App() {
         onPilotModeChange={setPilotMode}
         playMode={playMode}
         initialBestScore={bestScore}
+        selectedLevel={selectedLevel}
         touchInputRef={touchInputRef}
         shipScreenPosRef={shipScreenPosRef}
         hapticsEnabled={isTouchDevice || forceTouchControls}
@@ -744,12 +754,22 @@ export default function App() {
                       {hudStats.score}
                     </span>
                   </div>
-                  <div>
-                    <span className="text-[#8FA4BA] mr-1">WAVE</span>
-                    <span data-testid="hud-wave" className="text-[#38BDF8] font-semibold tabular-nums">
-                      {hudStats.wave}
-                    </span>
-                  </div>
+                  <label className="flex items-center gap-1.5 text-[#8FA4BA]">
+                    <span>LEVEL</span>
+                    <select
+                      aria-label="Select difficulty level"
+                      data-testid="hud-wave"
+                      value={selectedLevel}
+                      onChange={(event) => setSelectedLevel(Number(event.target.value))}
+                      className="pointer-events-auto rounded border border-[#2E4054] bg-[#0D1218] px-1 py-0.5 text-[#38BDF8] font-semibold tabular-nums cursor-pointer"
+                    >
+                      {Array.from({ length: MAX_DIFFICULTY_LEVEL }, (_, index) => (
+                        <option key={index + 1} value={index + 1}>
+                          {index + 1}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
                   <div>
                     <span className="text-[#8FA4BA] mr-1">BEST</span>
                     <span data-testid="hud-best" className="text-[#34D399] font-semibold tabular-nums">
@@ -769,6 +789,14 @@ export default function App() {
                       className="h-full w-full bg-gradient-to-r from-[#F59E0B] via-[#FBBF24] to-[#FEF3C7] transition-none"
                     />
                   </div>
+                </div>
+                <div className="flex items-center justify-between gap-2 font-mono text-[9px] sm:text-[10px] tracking-widest">
+                  <span className="text-[#8FA4BA]">WEAPON</span>
+                  <span data-testid="hud-weapon" className="text-[#FDE68A]">
+                    {hudStats.weapon
+                      ? `${hudStats.weapon.toUpperCase()} · ${Math.ceil(hudStats.weaponTimeRemaining)}s`
+                      : 'STANDARD'}
+                  </span>
                 </div>
               </div>
 

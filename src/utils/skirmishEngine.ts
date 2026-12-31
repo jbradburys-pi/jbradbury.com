@@ -3,8 +3,21 @@ export interface Vec2 {
   y: number;
 }
 
-export type DroneShape = 'saucer' | 'diamond' | 'tridrone';
-export type EnemyArchetype = 'scout' | 'interceptor' | 'dreadnought';
+export type DroneShape =
+  | 'saucer'
+  | 'diamond'
+  | 'tridrone'
+  | 'hexagon'
+  | 'needle'
+  | 'wing';
+export type EnemyArchetype =
+  | 'scout'
+  | 'interceptor'
+  | 'dreadnought'
+  | 'bomber'
+  | 'phantom'
+  | 'gunship';
+export type PlayerWeapon = 'spread' | 'rapid' | 'heavy';
 export type DronePhase = 'enter' | 'telegraph' | 'engage' | 'skirmish' | 'warp';
 export type ProjectileOwner = 'player' | 'drone';
 export type PilotMode = 'auto' | 'manual';
@@ -64,6 +77,8 @@ export interface PlayerShip {
   evadeCooldown: number;
   evadeTimer: number;
   fireCooldown: number;
+  weapon: PlayerWeapon | null;
+  weaponTimer: number;
   aimHoldTimer: number;
   puffTimer: number;
 }
@@ -109,6 +124,15 @@ export interface Projectile {
   life: number;
   maxLife: number;
   accent: 'amber' | 'cyan' | 'emerald' | 'rose';
+  damage?: number;
+}
+
+export interface PowerDrop {
+  id: number;
+  x: number;
+  y: number;
+  weapon: PlayerWeapon;
+  life: number;
 }
 
 export interface Asteroid {
@@ -182,6 +206,7 @@ export interface SkirmishState {
   player: PlayerShip;
   asteroids: Asteroid[];
   drones: Drone[];
+  powerDrops: PowerDrop[];
   projectiles: Projectile[];
   sparks: Spark[];
   shards: WireframeShard[];
@@ -197,9 +222,14 @@ export const ENEMY_SCORE_VALUES: Record<EnemyArchetype, number> = {
   scout: 100,
   interceptor: 250,
   dreadnought: 500,
+  bomber: 350,
+  phantom: 400,
+  gunship: 450,
 };
 
 export const WAVE_CLEAR_BONUS_BASE = 150;
+export const MAX_DIFFICULTY_LEVEL = 10;
+export const POWER_DROP_LIFETIME = 30;
 
 export const SKIRMISH_LIMITS = {
   maxDpr: 1.5,
@@ -240,22 +270,23 @@ export function getWaveClearBonus(clearedWave: number): number {
   return WAVE_CLEAR_BONUS_BASE + (safeWave - 1) * 50;
 }
 
+function clampDifficultyLevel(level: number): number {
+  return Number.isFinite(level)
+    ? Math.max(1, Math.min(MAX_DIFFICULTY_LEVEL, Math.floor(level)))
+    : 1;
+}
+
 export function getWaveComposition(wave: number): EnemyArchetype[] {
-  const w = Math.max(1, Math.floor(wave));
-  if (w === 1) return ['scout', 'scout', 'scout'];
-  if (w === 2) return ['scout', 'scout', 'interceptor', 'scout'];
-  if (w === 3) return ['scout', 'interceptor', 'dreadnought', 'scout', 'interceptor'];
+  const level = clampDifficultyLevel(wave);
+  const unlocked: EnemyArchetype[] = ['scout'];
+  if (level >= 2) unlocked.push('interceptor');
+  if (level >= 3) unlocked.push('dreadnought');
+  if (level >= 4) unlocked.push('bomber');
+  if (level >= 5) unlocked.push('phantom');
+  if (level >= 6) unlocked.push('gunship');
 
-  const total = Math.min(9, 4 + Math.floor(w * 0.75));
-  const dreadnoughts = Math.min(3, Math.floor((w - 1) / 2));
-  const interceptors = Math.min(4, 1 + Math.floor(w / 2));
-  const scouts = Math.max(1, total - dreadnoughts - interceptors);
-
-  const list: EnemyArchetype[] = [];
-  for (let i = 0; i < scouts; i += 1) list.push('scout');
-  for (let i = 0; i < interceptors; i += 1) list.push('interceptor');
-  for (let i = 0; i < dreadnoughts; i += 1) list.push('dreadnought');
-  return list;
+  const total = Math.min(13, 2 + level + Math.floor((level - 1) / 2));
+  return Array.from({ length: total }, (_, index) => unlocked[index % unlocked.length]);
 }
 
 export function getThrustRampFactor(charge: number): number {
@@ -625,7 +656,8 @@ export function spawnAsteroidsForMode(
 export function startPlaySession(
   state: SkirmishState,
   bestScore: number,
-  rng: () => number = Math.random
+  rng: () => number = Math.random,
+  initialLevel = 1
 ): void {
   state.fullscreenPlay = true;
   state.bestScore = Math.max(0, Math.floor(bestScore));
@@ -634,7 +666,9 @@ export function startPlaySession(
   state.manualIdleTimer = 0;
   state.player.fireCooldown = 0;
   state.player.thrustCharge = 0;
-  // Center ship safely with clean clearance for wave 1
+  state.player.weapon = null;
+  state.player.weaponTimer = 0;
+  // Center ship safely with clean clearance for the selected wave
   state.player.x = state.width * 0.5;
   state.player.y = state.height * 0.56;
   state.player.vx = 0;
@@ -642,13 +676,14 @@ export function startPlaySession(
   state.player.angle = -Math.PI * 0.5;
   state.player.targetAngle = state.player.angle;
   state.drones = [];
+  state.powerDrops = [];
   state.projectiles = [];
   state.shards = [];
   state.sparks = [];
   state.respawnTimers = [];
 
   spawnAsteroidsForMode(state, true, rng);
-  beginWave(state, 1, rng);
+  beginWave(state, initialLevel, rng);
 }
 
 export function beginWave(
@@ -656,21 +691,26 @@ export function beginWave(
   waveNumber: number,
   rng: () => number = Math.random
 ): void {
-  state.wave = Math.max(1, Math.floor(waveNumber));
+  state.wave = clampDifficultyLevel(waveNumber);
   state.wavePhase = 'active';
   state.waveQueue = getWaveComposition(state.wave);
   state.waveBannerTimer = SKIRMISH_LIMITS.waveBannerDuration;
   state.waveBannerText = `WAVE ${state.wave}`;
-  const hasDread = state.waveQueue.includes('dreadnought');
-  const hasInter = state.waveQueue.includes('interceptor');
-  state.waveBannerSubtext = hasDread
-    ? 'DREADNOUGHTS DETECTED'
-    : hasInter
-    ? 'INTERCEPTORS INBOUND'
-    : 'SCOUT PATROL';
+  const newestEnemy = [...state.waveQueue].sort(
+    (a, b) => ENEMY_SCORE_VALUES[b] - ENEMY_SCORE_VALUES[a]
+  )[0];
+  const enemyLabels: Record<EnemyArchetype, string> = {
+    scout: 'SCOUT PATROL',
+    interceptor: 'INTERCEPTORS INBOUND',
+    dreadnought: 'DREADNOUGHTS DETECTED',
+    bomber: 'BOMBERS INBOUND',
+    phantom: 'PHANTOMS DETECTED',
+    gunship: 'GUNSHIPS INBOUND',
+  };
+  state.waveBannerSubtext = newestEnemy ? enemyLabels[newestEnemy] : 'SCOUT PATROL';
 
   // Spawn initial batch right away while keeping total active within cap
-  const initialCount = Math.min(state.wave === 1 ? 3 : 3, state.waveQueue.length);
+  const initialCount = Math.min(3, state.waveQueue.length);
   for (let i = 0; i < initialCount; i += 1) {
     const nextType = state.waveQueue.shift();
     if (nextType) {
@@ -678,6 +718,17 @@ export function beginWave(
     }
   }
   state.waveSpawnTimer = 1.65;
+}
+
+export function selectPlayLevel(
+  state: SkirmishState,
+  level: number,
+  rng: () => number = Math.random
+): void {
+  state.drones = [];
+  state.projectiles = [];
+  state.powerDrops = [];
+  beginWave(state, level, rng);
 }
 
 export function exitPlaySession(
@@ -689,7 +740,10 @@ export function exitPlaySession(
   state.mode = 'auto';
   state.manualIdleTimer = 0;
   state.player.thrustCharge = 0;
+  state.player.weapon = null;
+  state.player.weaponTimer = 0;
   state.drones = [];
+  state.powerDrops = [];
   state.projectiles = [];
   state.shards = [];
   state.respawnTimers = [];
@@ -742,11 +796,14 @@ export function createInitialSkirmishState(
       evadeCooldown: 0,
       evadeTimer: 0,
       fireCooldown: 1.4,
+      weapon: null,
+      weaponTimer: 0,
       aimHoldTimer: 0,
       puffTimer: 0,
     },
     asteroids: [],
     drones: [],
+    powerDrops: [],
     projectiles: [],
     sparks: [],
     shards: [],
@@ -789,6 +846,7 @@ export function resizeSkirmishState(
     drone.targetY = Math.max(84, Math.min(safeH - 36, drone.targetY * scaleY));
   }
 
+  resizePowerDrops(state, scaleX, scaleY);
   state.stars = buildStars(safeW, safeH, rng);
 }
 
@@ -905,27 +963,58 @@ function createDrone(
       ? 'tridrone'
       : archetype === 'interceptor'
       ? 'saucer'
+      : archetype === 'bomber'
+      ? 'hexagon'
+      : archetype === 'phantom'
+      ? 'needle'
+      : archetype === 'gunship'
+      ? 'wing'
       : 'diamond';
   const accent: Drone['accent'] =
     archetype === 'dreadnought'
       ? 'rose'
+      : archetype === 'bomber'
+      ? 'rose'
       : archetype === 'interceptor'
       ? 'cyan'
+      : archetype === 'gunship'
+      ? 'cyan'
       : 'emerald';
-  const radius = archetype === 'dreadnought' ? 18 : archetype === 'interceptor' ? 12 : 10;
-  const hp = archetype === 'dreadnought' ? 4 : archetype === 'interceptor' ? 2 : state.fullscreenPlay ? 1 : 2;
+  const radius =
+    archetype === 'dreadnought'
+      ? 18
+      : archetype === 'interceptor' || archetype === 'phantom'
+      ? 12
+      : archetype === 'scout'
+      ? 10
+      : 16;
+  const baseHp: Record<EnemyArchetype, number> = {
+    scout: state.fullscreenPlay ? 1 : 2,
+    interceptor: 2,
+    dreadnought: 4,
+    bomber: 3,
+    phantom: 2,
+    gunship: 4,
+  };
+  const hp = baseHp[archetype] + (state.fullscreenPlay ? state.wave - 1 : 0);
   const telegraphDuration =
-    archetype === 'dreadnought' ? 0.88 : randRange(rng, 0.55, 0.78);
+    archetype === 'dreadnought' || archetype === 'gunship'
+      ? 0.88
+      : archetype === 'phantom'
+      ? 0.42
+      : randRange(rng, 0.55, 0.78);
   const isCompact = state.width < 900;
 
-  const baseOrbit =
-    archetype === 'dreadnought'
-      ? isCompact
-        ? randRange(rng, 165, 220)
-        : randRange(rng, 250, 340)
-      : isCompact
-      ? randRange(rng, 130, 185)
-      : randRange(rng, 195, 275);
+  let baseOrbit: number;
+  if (archetype === 'dreadnought') {
+    baseOrbit = isCompact ? randRange(rng, 165, 220) : randRange(rng, 250, 340);
+  } else if (archetype === 'bomber' || archetype === 'gunship') {
+    baseOrbit = isCompact ? randRange(rng, 180, 235) : randRange(rng, 270, 345);
+  } else if (archetype === 'phantom') {
+    baseOrbit = isCompact ? randRange(rng, 105, 150) : randRange(rng, 165, 225);
+  } else {
+    baseOrbit = isCompact ? randRange(rng, 130, 185) : randRange(rng, 195, 275);
+  }
 
   return {
     id: state.nextId++,
@@ -1028,9 +1117,16 @@ export function spawnDroneWave(
   return count;
 }
 
-function firePlayerBurst(state: SkirmishState, angle: number, count: number, isManual: boolean): void {
+function firePlayerBurst(
+  state: SkirmishState,
+  angle: number,
+  count: number,
+  isManual: boolean,
+  damage = 1,
+  customSpeed?: number
+): void {
   const { player } = state;
-  const shotSpeed = isManual ? 430 : 300;
+  const shotSpeed = customSpeed ?? (isManual ? 430 : 300);
   const spreadStep = count > 1 ? 0.065 : 0;
   for (let i = 0; i < count; i += 1) {
     const offset = (i - (count - 1) * 0.5) * spreadStep;
@@ -1045,6 +1141,7 @@ function firePlayerBurst(state: SkirmishState, angle: number, count: number, isM
       life: isManual ? 1.35 : 1.5,
       maxLife: isManual ? 1.35 : 1.5,
       accent: 'amber',
+      damage,
     });
   }
   pushSpark(state, {
@@ -1060,6 +1157,24 @@ function firePlayerBurst(state: SkirmishState, angle: number, count: number, isM
   });
 }
 
+export function spawnPowerDrop(
+  state: SkirmishState,
+  x: number,
+  y: number,
+  rng: () => number = Math.random
+): PowerDrop {
+  const weapons: PlayerWeapon[] = ['spread', 'rapid', 'heavy'];
+  const drop: PowerDrop = {
+    id: state.nextId++,
+    x,
+    y,
+    weapon: weapons[Math.floor(rng() * weapons.length)],
+    life: POWER_DROP_LIFETIME,
+  };
+  state.powerDrops.push(drop);
+  return drop;
+}
+
 function updatePlayer(
   state: SkirmishState,
   dt: number,
@@ -1071,6 +1186,12 @@ function updatePlayer(
   player.evadeCooldown = Math.max(0, player.evadeCooldown - dt);
   player.evadeTimer = Math.max(0, player.evadeTimer - dt);
   player.fireCooldown = Math.max(0, player.fireCooldown - dt);
+  if (player.weapon) {
+    player.weaponTimer = Math.max(0, player.weaponTimer - dt);
+    if (player.weaponTimer <= 0) {
+      player.weapon = null;
+    }
+  }
   player.aimHoldTimer = Math.max(0, player.aimHoldTimer - dt);
   player.anchorTimer -= dt;
   player.puffTimer -= dt;
@@ -1216,8 +1337,24 @@ function updatePlayer(
     const shouldFire =
       Boolean(manualInput.fire) || (Boolean(manualInput.autoFire) && state.fullscreenPlay);
     if (shouldFire && player.fireCooldown <= 0) {
-      firePlayerBurst(state, player.angle, 2, true);
-      player.fireCooldown = 0.22;
+      const weaponSettings: Record<
+        PlayerWeapon,
+        { count: number; cooldown: number; damage: number; speed: number }
+      > = {
+        spread: { count: 5, cooldown: 0.34, damage: 1, speed: 430 },
+        rapid: { count: 1, cooldown: 0.1, damage: 1, speed: 490 },
+        heavy: { count: 1, cooldown: 0.44, damage: 3, speed: 390 },
+      };
+      const settings = player.weapon ? weaponSettings[player.weapon] : null;
+      firePlayerBurst(
+        state,
+        player.angle,
+        settings?.count ?? 2,
+        true,
+        settings?.damage ?? 1,
+        settings?.speed ?? 430
+      );
+      player.fireCooldown = settings?.cooldown ?? 0.22;
       if (events) events.playerFired = true;
     }
   }
@@ -1487,11 +1624,15 @@ function updateDrones(state: SkirmishState, dt: number, rng: () => number): void
         dr.skirmishTelegraph -= dt;
         if (dr.skirmishTelegraph <= 0) {
           dr.skirmishTelegraph = 0;
-          if (dr.archetype === 'dreadnought') {
-            // Fire a telegraphed 3-way spread plasma volley
+          if (dr.archetype === 'dreadnought' || dr.archetype === 'bomber') {
+            // Heavy enemies use telegraphed spread volleys.
             const baseAim = Math.atan2(player.y - dr.y, player.x - dr.x);
-            const spreadSpeed = randRange(rng, 200, 218);
-            for (const offset of [-0.22, 0, 0.22]) {
+            const offsets = dr.archetype === 'bomber'
+              ? [-0.42, -0.21, 0, 0.21, 0.42]
+              : [-0.22, 0, 0.22];
+            const spreadSpeed =
+              dr.archetype === 'bomber' ? randRange(rng, 170, 188) : randRange(rng, 200, 218);
+            for (const offset of offsets) {
               const a = baseAim + offset;
               pushProjectile(state, {
                 id: state.nextId++,
@@ -1502,12 +1643,15 @@ function updateDrones(state: SkirmishState, dt: number, rng: () => number): void
                 vy: Math.sin(a) * spreadSpeed,
                 life: 2.8,
                 maxLife: 2.8,
-                accent: 'rose',
+                accent: dr.accent,
               });
             }
             dr.skirmishShotBurst = 0;
-            dr.shotCooldown = randRange(rng, 2.15, 2.85);
-          } else if (dr.archetype === 'interceptor') {
+            dr.shotCooldown =
+              dr.archetype === 'bomber'
+                ? randRange(rng, 2.5, 3.2)
+                : randRange(rng, 2.15, 2.85);
+          } else if (dr.archetype === 'interceptor' || dr.archetype === 'phantom') {
             dr.skirmishShotBurst = 2;
             dr.shotCooldown = 0.04;
           } else {
@@ -1518,11 +1662,16 @@ function updateDrones(state: SkirmishState, dt: number, rng: () => number): void
       } else if (dr.skirmishShotBurst > 0) {
         dr.shotCooldown -= dt;
         if (dr.shotCooldown <= 0) {
-          const jitter = dr.archetype === 'interceptor' ? 0.055 : 0.095;
+          const jitter =
+            dr.archetype === 'phantom' ? 0.015 : dr.archetype === 'interceptor' ? 0.055 : 0.095;
           const aim = Math.atan2(player.y - dr.y, player.x - dr.x) + randRange(rng, -jitter, jitter);
           const speed =
-            dr.archetype === 'interceptor'
+            dr.archetype === 'phantom'
+              ? randRange(rng, 264, 286)
+              : dr.archetype === 'interceptor'
               ? randRange(rng, 224, 248)
+              : dr.archetype === 'gunship'
+              ? randRange(rng, 190, 216)
               : randRange(rng, 168, 188);
           pushProjectile(state, {
             id: state.nextId++,
@@ -1539,7 +1688,7 @@ function updateDrones(state: SkirmishState, dt: number, rng: () => number): void
           dr.shotCooldown =
             dr.skirmishShotBurst > 0
               ? 0.24
-              : dr.archetype === 'interceptor'
+              : dr.archetype === 'phantom' || dr.archetype === 'interceptor'
               ? randRange(rng, 1.55, 2.15)
               : randRange(rng, 1.85, 2.55);
         }
@@ -1701,7 +1850,7 @@ function updateProjectiles(
           distToSegment(dr.x, dr.y, prevX, prevY, p.x, p.y) <=
           dr.radius + (state.mode === 'manual' ? 8 : 6)
         ) {
-          dr.hp -= 1;
+          dr.hp -= p.damage ?? 1;
           dr.hitFlash = 1;
           if (events) events.enemyHit = true;
           emitBurst(state, p.x, p.y, dr.accent, state.mode === 'manual' ? 6 : 5, 34, 86, rng);
@@ -1712,6 +1861,9 @@ function updateProjectiles(
               drones.splice(dIdx, 1);
               state.destroyedCount += 1;
               state.score += getEnemyScoreValue(dr.archetype);
+              if (state.fullscreenPlay && rng() < 0.24) {
+                spawnPowerDrop(state, dr.x, dr.y, rng);
+              }
               if (state.score > state.bestScore) {
                 state.bestScore = state.score;
               }
@@ -1742,6 +1894,44 @@ function updateProjectiles(
     if (remove) {
       projectiles.splice(i, 1);
     }
+  }
+}
+
+function updatePowerDrops(
+  state: SkirmishState,
+  dt: number,
+  input: ManualInput | undefined,
+  rng: () => number
+): void {
+  const isThrusting =
+    Boolean(input?.thrust) || Math.hypot(input?.moveX ?? 0, input?.moveY ?? 0) > 0.05;
+
+  for (let i = state.powerDrops.length - 1; i >= 0; i -= 1) {
+    const drop = state.powerDrops[i];
+    drop.life -= dt;
+    if (drop.life <= 0) {
+      state.powerDrops.splice(i, 1);
+      continue;
+    }
+
+    if (
+      state.fullscreenPlay &&
+      state.mode === 'manual' &&
+      isThrusting &&
+      dist(state.player.x, state.player.y, drop.x, drop.y) <= SKIRMISH_LIMITS.shipRadius + 11
+    ) {
+      state.player.weapon = drop.weapon;
+      state.player.weaponTimer = POWER_DROP_LIFETIME;
+      state.powerDrops.splice(i, 1);
+      emitBurst(state, drop.x, drop.y, 'gold', 12, 34, 104, rng);
+    }
+  }
+}
+
+function resizePowerDrops(state: SkirmishState, scaleX: number, scaleY: number): void {
+  for (const drop of state.powerDrops) {
+    drop.x = Math.max(12, Math.min(state.width - 12, drop.x * scaleX));
+    drop.y = Math.max(72, Math.min(state.height - 12, drop.y * scaleY));
   }
 }
 
@@ -1855,6 +2045,7 @@ export function stepSkirmishState(
   updateDrones(state, dt, rng);
   updateAsteroids(state, dt, rng, events);
   updateProjectiles(state, dt, rng, events);
+  updatePowerDrops(state, dt, manualInput, rng);
 
   if (
     state.fullscreenPlay &&
