@@ -6,6 +6,7 @@ import { Header } from './components/Header';
 import { Hero } from './components/Hero';
 import { HostingDrawer } from './components/HostingDrawer';
 import { ManageAppsModal } from './components/ManageAppsModal';
+import { MobileControlsOverlay } from './components/MobileControlsOverlay';
 import { SkirmishCanvas, type ArcadeHudStats } from './components/SkirmishCanvas';
 import { SpotlightSection } from './components/SpotlightSection';
 import {
@@ -40,6 +41,16 @@ import {
   readStoredMusicEnabled,
   resolveSelectedTrackId,
 } from './utils/musicTracks';
+import {
+  AUTO_FIRE_STORAGE_KEY,
+  MOBILE_CONTROL_OPTIONS,
+  MOBILE_CONTROL_SCHEME_KEY,
+  getControlOption,
+  readStoredAutoFire,
+  readStoredControlScheme,
+  schemeSupportsAutoFireToggle,
+  type MobileControlScheme,
+} from './utils/mobileControls';
 
 const LEGACY_KEYS = [
   'jbradbury_apps_catalog_v1',
@@ -129,6 +140,24 @@ function loadInitialBestScore(): number {
   }
 }
 
+function loadInitialControlScheme(): MobileControlScheme {
+  try {
+    return readStoredControlScheme(
+      window.localStorage.getItem(MOBILE_CONTROL_SCHEME_KEY)
+    );
+  } catch {
+    return 'twin-stick';
+  }
+}
+
+function loadInitialAutoFire(): boolean {
+  try {
+    return readStoredAutoFire(window.localStorage.getItem(AUTO_FIRE_STORAGE_KEY));
+  } catch {
+    return false;
+  }
+}
+
 export default function App() {
   const [apps, setApps] = useState<PortfolioApp[]>(loadInitialApps);
   const [fxEnabled, setFxEnabled] = useState<boolean>(loadInitialFxEnabled);
@@ -148,7 +177,15 @@ export default function App() {
   }));
   const playModeRef = useRef<boolean>(false);
   const touchInputRef = useRef<ManualInput>(createEmptyManualInput());
+  const shipScreenPosRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
   const thrustBarRef = useRef<HTMLDivElement | null>(null);
+  const controlsMenuRef = useRef<HTMLDivElement | null>(null);
+  const [controlScheme, setControlScheme] = useState<MobileControlScheme>(
+    loadInitialControlScheme
+  );
+  const [autoFire, setAutoFire] = useState<boolean>(loadInitialAutoFire);
+  const [controlsMenuOpen, setControlsMenuOpen] = useState<boolean>(false);
+  const [forceTouchControls, setForceTouchControls] = useState<boolean>(false);
   const [isTouchDevice, setIsTouchDevice] = useState<boolean>(() => {
     if (typeof window === 'undefined') return false;
     const coarse =
@@ -468,33 +505,54 @@ export default function App() {
     }
   }, [bestScore]);
 
-  const setTouchControl = useCallback(
-    (control: keyof ManualInput, active: boolean) => {
-      touchInputRef.current[control] = active;
-    },
-    []
-  );
+  const handleSelectControlScheme = useCallback((scheme: MobileControlScheme) => {
+    setControlScheme(scheme);
+    touchInputRef.current = createEmptyManualInput();
+    try {
+      window.localStorage.setItem(MOBILE_CONTROL_SCHEME_KEY, scheme);
+    } catch {
+      // Ignore storage quota errors.
+    }
+  }, []);
 
-  const bindTouchButton = (control: keyof ManualInput) => ({
-    onPointerDown: (e: React.PointerEvent<HTMLButtonElement>) => {
-      e.preventDefault();
+  const handleToggleAutoFire = useCallback(() => {
+    setAutoFire((prev) => {
+      const next = !prev;
       try {
-        e.currentTarget.setPointerCapture(e.pointerId);
+        window.localStorage.setItem(AUTO_FIRE_STORAGE_KEY, next ? '1' : '0');
       } catch {
-        // Ignore if pointer capture is unsupported in synthetic events.
+        // Ignore storage quota errors.
       }
-      setTouchControl(control, true);
-    },
-    onPointerUp: (e: React.PointerEvent<HTMLButtonElement>) => {
-      e.preventDefault();
-      setTouchControl(control, false);
-    },
-    onPointerCancel: () => setTouchControl(control, false),
-    onPointerLeave: () => setTouchControl(control, false),
-  });
+      return next;
+    });
+  }, []);
+
+  useEffect(() => {
+    if (!controlsMenuOpen) return;
+    const handleOutside = (event: PointerEvent) => {
+      const node = controlsMenuRef.current;
+      if (node && !node.contains(event.target as Node)) {
+        setControlsMenuOpen(false);
+      }
+    };
+    const handleEsc = (event: KeyboardEvent) => {
+      if (event.code === 'Escape') {
+        event.preventDefault();
+        event.stopPropagation();
+        setControlsMenuOpen(false);
+      }
+    };
+    document.addEventListener('pointerdown', handleOutside);
+    window.addEventListener('keydown', handleEsc, true);
+    return () => {
+      document.removeEventListener('pointerdown', handleOutside);
+      window.removeEventListener('keydown', handleEsc, true);
+    };
+  }, [controlsMenuOpen]);
 
   const handleExitPlayMode = useCallback(() => {
     touchInputRef.current = createEmptyManualInput();
+    setControlsMenuOpen(false);
     setPlayMode(false);
     setPilotMode('auto');
     setHudStats((prev) => ({
@@ -605,6 +663,8 @@ export default function App() {
         playMode={playMode}
         initialBestScore={bestScore}
         touchInputRef={touchInputRef}
+        shipScreenPosRef={shipScreenPosRef}
+        hapticsEnabled={isTouchDevice || forceTouchControls}
         onExitPlayMode={handleExitPlayMode}
         onHudStatsChange={handleHudStatsChange}
         onThrustChargeChange={handleThrustChargeChange}
@@ -662,55 +722,77 @@ export default function App() {
       {playMode && (
         <div
           data-testid="play-hud"
-          className="fixed inset-0 z-50 pointer-events-none flex flex-col justify-between p-3 sm:p-6"
+          className="fixed inset-x-0 top-0 h-[100dvh] z-50 pointer-events-none flex flex-col justify-between pt-[max(0.75rem,env(safe-area-inset-top))] pb-[max(0.75rem,env(safe-area-inset-bottom))] pl-[max(0.75rem,env(safe-area-inset-left))] pr-[max(0.75rem,env(safe-area-inset-right))] sm:p-6"
         >
-          <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-2 sm:gap-4">
-            <div className="flex flex-col gap-2 bg-[#0D1218]/65 backdrop-blur-sm border border-[#1E2A38]/80 rounded-lg px-3 py-2 sm:px-3.5 sm:py-2.5 self-start w-full sm:w-auto">
-              <div className="flex items-center justify-between sm:justify-start gap-3 sm:gap-5 font-mono text-xs tracking-wider">
-                <div>
-                  <span className="text-[#8FA4BA] mr-1.5">SCORE</span>
-                  <span data-testid="hud-score" className="text-[#FDE68A] font-semibold tabular-nums">
-                    {hudStats.score}
-                  </span>
+          {(isTouchDevice || forceTouchControls) && (
+            <MobileControlsOverlay
+              scheme={controlScheme}
+              autoFire={autoFire}
+              touchInputRef={touchInputRef}
+              shipScreenPosRef={shipScreenPosRef}
+              onSelectScheme={handleSelectControlScheme}
+            />
+          )}
+
+          <div className="relative z-10 flex flex-col sm:flex-row sm:items-start sm:justify-between gap-2 sm:gap-4">
+            <div className="flex items-stretch justify-between gap-2 w-full sm:w-auto">
+              <div className="flex flex-col gap-1.5 bg-[#0D1218]/78 border border-[#1E2A38]/85 rounded-lg px-3 py-1.5 sm:px-3.5 sm:py-2.5 flex-1 sm:flex-none">
+                <div className="flex items-center justify-between sm:justify-start gap-3 sm:gap-5 font-mono text-[11px] sm:text-xs tracking-wider">
+                  <div>
+                    <span className="text-[#8FA4BA] mr-1">SCORE</span>
+                    <span data-testid="hud-score" className="text-[#FDE68A] font-semibold tabular-nums">
+                      {hudStats.score}
+                    </span>
+                  </div>
+                  <div>
+                    <span className="text-[#8FA4BA] mr-1">WAVE</span>
+                    <span data-testid="hud-wave" className="text-[#38BDF8] font-semibold tabular-nums">
+                      {hudStats.wave}
+                    </span>
+                  </div>
+                  <div>
+                    <span className="text-[#8FA4BA] mr-1">BEST</span>
+                    <span data-testid="hud-best" className="text-[#34D399] font-semibold tabular-nums">
+                      {Math.max(bestScore, hudStats.bestScore)}
+                    </span>
+                  </div>
                 </div>
-                <div>
-                  <span className="text-[#8FA4BA] mr-1.5">WAVE</span>
-                  <span data-testid="hud-wave" className="text-[#38BDF8] font-semibold tabular-nums">
-                    {hudStats.wave}
+                <div className="flex items-center gap-2">
+                  <span className="font-mono text-[9px] sm:text-[10px] tracking-widest text-[#8FA4BA]">
+                    THRUST
                   </span>
-                </div>
-                <div>
-                  <span className="text-[#8FA4BA] mr-1.5">BEST</span>
-                  <span data-testid="hud-best" className="text-[#34D399] font-semibold tabular-nums">
-                    {Math.max(bestScore, hudStats.bestScore)}
-                  </span>
+                  <div className="relative h-1 flex-1 sm:flex-none sm:w-44 rounded-full bg-[#1E2A38] overflow-hidden">
+                    <div
+                      ref={thrustBarRef}
+                      data-testid="hud-thrust-bar"
+                      style={{ transform: 'scaleX(0)', transformOrigin: 'left center' }}
+                      className="h-full w-full bg-gradient-to-r from-[#F59E0B] via-[#FBBF24] to-[#FEF3C7] transition-none"
+                    />
+                  </div>
                 </div>
               </div>
-              <div className="flex items-center gap-2.5">
-                <span className="font-mono text-[10px] tracking-widest text-[#8FA4BA]">
-                  THRUST
-                </span>
-                <div className="relative h-1 flex-1 sm:flex-none sm:w-44 rounded-full bg-[#1E2A38] overflow-hidden">
-                  <div
-                    ref={thrustBarRef}
-                    data-testid="hud-thrust-bar"
-                    style={{ transform: 'scaleX(0)', transformOrigin: 'left center' }}
-                    className="h-full w-full bg-gradient-to-r from-[#F59E0B] via-[#FBBF24] to-[#FEF3C7] transition-none"
-                  />
-                </div>
-              </div>
+
+              <button
+                type="button"
+                onClick={handleExitPlayMode}
+                aria-label="Exit fullscreen play mode"
+                data-testid="exit-play-mobile"
+                className="pointer-events-auto sm:hidden inline-flex items-center justify-center px-3 font-mono text-[10px] font-semibold tracking-wider text-[#0D1218] bg-[#F59E0B] hover:bg-[#FBBF24] rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                EXIT
+              </button>
             </div>
 
-            <div className="pointer-events-auto flex items-center justify-between sm:justify-end gap-1.5 w-full sm:w-auto">
-              <div className="flex items-center gap-1 sm:gap-1.5">
+            <div className="pointer-events-auto flex items-center justify-start sm:justify-end gap-1.5 w-full sm:w-auto flex-nowrap">
+              <div className="flex items-center gap-1.5">
                 <button
                   type="button"
                   onClick={handleToggleFx}
                   aria-pressed={fxEnabled}
-                  className={`inline-flex items-center gap-1 sm:gap-1.5 px-2 py-1.5 font-mono text-[10px] sm:text-[11px] font-medium rounded-md border backdrop-blur-sm transition-colors whitespace-nowrap cursor-pointer ${
+                  className={`inline-flex items-center gap-1 px-2 py-1.5 font-mono text-[10px] sm:text-[11px] font-medium rounded-md border transition-colors whitespace-nowrap cursor-pointer ${
                     fxEnabled
-                      ? 'text-[#E8DFCE] bg-[#16202C]/80 border-[#2E4054] hover:border-[#F59E0B]/70'
-                      : 'text-[#8FA4BA] bg-[#0D1218]/75 border-[#1E2A38] hover:border-[#334457]'
+                      ? 'text-[#E8DFCE] bg-[#16202C]/88 border-[#2E4054] hover:border-[#F59E0B]/70'
+                      : 'text-[#8FA4BA] bg-[#0D1218]/82 border-[#1E2A38] hover:border-[#334457]'
                   }`}
                 >
                   <span
@@ -726,10 +808,10 @@ export default function App() {
                   type="button"
                   onClick={handleToggleSid}
                   aria-pressed={sidEnabled}
-                  className={`inline-flex items-center gap-1 sm:gap-1.5 px-2 py-1.5 font-mono text-[10px] sm:text-[11px] font-medium rounded-md border backdrop-blur-sm transition-colors whitespace-nowrap cursor-pointer ${
+                  className={`inline-flex items-center gap-1 px-2 py-1.5 font-mono text-[10px] sm:text-[11px] font-medium rounded-md border transition-colors whitespace-nowrap cursor-pointer ${
                     sidEnabled
-                      ? 'text-[#7DD3FC] bg-[#38BDF8]/15 border-[#38BDF8]/45 hover:border-[#38BDF8]'
-                      : 'text-[#8FA4BA] bg-[#0D1218]/75 border-[#1E2A38] hover:border-[#334457]'
+                      ? 'text-[#7DD3FC] bg-[#112434]/90 border-[#38BDF8]/50 hover:border-[#38BDF8]'
+                      : 'text-[#8FA4BA] bg-[#0D1218]/82 border-[#1E2A38] hover:border-[#334457]'
                   }`}
                 >
                   <span
@@ -746,12 +828,12 @@ export default function App() {
                   onClick={handleToggleMusic}
                   disabled={MUSIC_TRACKS.length === 0}
                   aria-pressed={musicEnabled && MUSIC_TRACKS.length > 0}
-                  className={`inline-flex items-center gap-1 sm:gap-1.5 px-2 py-1.5 font-mono text-[10px] sm:text-[11px] font-medium rounded-md border backdrop-blur-sm transition-colors whitespace-nowrap ${
+                  className={`inline-flex items-center gap-1 px-2 py-1.5 font-mono text-[10px] sm:text-[11px] font-medium rounded-md border transition-colors whitespace-nowrap ${
                     MUSIC_TRACKS.length === 0
-                      ? 'text-[#5C7084] bg-[#0D1218]/60 border-[#1B2633] cursor-not-allowed'
+                      ? 'text-[#5C7084] bg-[#0D1218]/70 border-[#1B2633] cursor-not-allowed'
                       : musicEnabled
-                      ? 'text-[#FDE68A] bg-[#F59E0B]/18 border-[#F59E0B]/45 hover:border-[#FBBF24] cursor-pointer'
-                      : 'text-[#8FA4BA] bg-[#0D1218]/75 border-[#1E2A38] hover:border-[#334457] cursor-pointer'
+                      ? 'text-[#FDE68A] bg-[#2C2012]/90 border-[#F59E0B]/50 hover:border-[#FBBF24] cursor-pointer'
+                      : 'text-[#8FA4BA] bg-[#0D1218]/82 border-[#1E2A38] hover:border-[#334457] cursor-pointer'
                   }`}
                 >
                   <span
@@ -762,13 +844,137 @@ export default function App() {
                   />
                   Music {musicEnabled && MUSIC_TRACKS.length > 0 ? 'ON' : 'OFF'}
                 </button>
+
+                <div ref={controlsMenuRef} className="relative">
+                  <button
+                    type="button"
+                    data-testid="controls-menu-trigger"
+                    aria-expanded={controlsMenuOpen}
+                    aria-haspopup="menu"
+                    onClick={() => setControlsMenuOpen((open) => !open)}
+                    className={`inline-flex items-center gap-1 px-2 py-1.5 font-mono text-[10px] sm:text-[11px] font-medium rounded-md border transition-colors whitespace-nowrap cursor-pointer ${
+                      controlsMenuOpen
+                        ? 'text-[#FDE68A] bg-[#2B2113]/92 border-[#F59E0B]/75'
+                        : 'text-[#E8DFCE] bg-[#16202C]/88 border-[#2E4054] hover:border-[#38BDF8]/70'
+                    }`}
+                  >
+                    <span
+                      aria-hidden="true"
+                      className={`w-1.5 h-1.5 rounded-full ${
+                        isTouchDevice || forceTouchControls ? 'bg-[#FBBF24]' : 'bg-[#38BDF8]'
+                      }`}
+                    />
+                    <span>Controls</span>
+                  </button>
+
+                  {controlsMenuOpen && (
+                    <div
+                      role="menu"
+                      data-testid="controls-menu-popover"
+                      className="fixed sm:absolute right-3 sm:right-0 top-[102px] sm:top-full sm:mt-2 w-[264px] rounded-xl border border-[#2E4054] bg-[#0D1218]/96 p-2 shadow-[0_18px_40px_rgba(0,0,0,0.65)] z-50"
+                    >
+                      <div className="px-2 pt-1 pb-1.5 flex items-center justify-between border-b border-[#1E2A38]">
+                        <span className="font-mono text-[10px] tracking-[0.16em] text-[#8FA4BA]">
+                          TOUCH CONTROLS
+                        </span>
+                        <span className="font-mono text-[10px] text-[#FDE68A]">
+                          {getControlOption(controlScheme).shortLabel}
+                        </span>
+                      </div>
+
+                      <div className="mt-1.5 flex flex-col gap-1">
+                        {MOBILE_CONTROL_OPTIONS.map((option) => {
+                          const selected = controlScheme === option.id;
+                          return (
+                            <button
+                              key={option.id}
+                              type="button"
+                              role="menuitemradio"
+                              aria-checked={selected}
+                              data-testid={`control-option-${option.id}`}
+                              onClick={() => handleSelectControlScheme(option.id)}
+                              className={`w-full text-left px-2.5 py-2 rounded-lg border transition-colors cursor-pointer ${
+                                selected
+                                  ? 'border-[#F59E0B]/60 bg-[#F59E0B]/14 text-[#FEF3C7]'
+                                  : 'border-transparent hover:border-[#2A394C] hover:bg-[#16202C]/75 text-[#CBD5E1]'
+                              }`}
+                            >
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="text-xs font-semibold">{option.label}</span>
+                                <span
+                                  aria-hidden="true"
+                                  className={`w-2 h-2 rounded-full ${
+                                    selected ? 'bg-[#FBBF24]' : 'bg-[#2A394C]'
+                                  }`}
+                                />
+                              </div>
+                              <p className="mt-0.5 text-[10px] text-[#8FA4BA] leading-snug">
+                                {option.description}
+                              </p>
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      <div className="mt-2 pt-2 border-t border-[#1E2A38] flex flex-col gap-1.5 px-1">
+                        <div className="flex items-center justify-between gap-2 py-0.5">
+                          <span className="font-mono text-[10px] tracking-wider text-[#CBD5E1]">
+                            AUTO-FIRE
+                          </span>
+                          {schemeSupportsAutoFireToggle(controlScheme) ? (
+                            <button
+                              type="button"
+                              role="switch"
+                              aria-checked={autoFire}
+                              data-testid="auto-fire-toggle"
+                              onClick={handleToggleAutoFire}
+                              className={`px-2 py-0.5 rounded font-mono text-[10px] font-semibold border transition-colors cursor-pointer ${
+                                autoFire
+                                  ? 'bg-[#38BDF8]/22 border-[#38BDF8]/70 text-[#E0F2FE]'
+                                  : 'bg-[#16202C] border-[#2A394C] text-[#8FA4BA]'
+                              }`}
+                            >
+                              {autoFire ? 'ON' : 'OFF'}
+                            </button>
+                          ) : (
+                            <span className="font-mono text-[10px] text-[#34D399]">
+                              Built in
+                            </span>
+                          )}
+                        </div>
+
+                        {!isTouchDevice && (
+                          <div className="flex items-center justify-between gap-2 py-0.5">
+                            <span className="font-mono text-[10px] tracking-wider text-[#8FA4BA]">
+                              SHOW OVERLAY
+                            </span>
+                            <button
+                              type="button"
+                              role="switch"
+                              aria-checked={forceTouchControls}
+                              data-testid="force-touch-toggle"
+                              onClick={() => setForceTouchControls((v) => !v)}
+                              className={`px-2 py-0.5 rounded font-mono text-[10px] font-semibold border transition-colors cursor-pointer ${
+                                forceTouchControls
+                                  ? 'bg-[#F59E0B]/22 border-[#F59E0B]/70 text-[#FDE68A]'
+                                  : 'bg-[#16202C] border-[#2A394C] text-[#8FA4BA]'
+                              }`}
+                            >
+                              {forceTouchControls ? 'ON' : 'OFF'}
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  )}
+                </div>
               </div>
 
               <button
                 type="button"
                 onClick={handleExitPlayMode}
                 data-testid="exit-play"
-                className="inline-flex items-center px-2.5 sm:px-3 py-1.5 font-mono text-[10px] sm:text-[11px] font-semibold tracking-wider text-[#0D1218] bg-[#F59E0B] hover:bg-[#FBBF24] rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                className="hidden sm:inline-flex items-center px-3 py-1.5 font-mono text-[11px] font-semibold tracking-wider text-[#0D1218] bg-[#F59E0B] hover:bg-[#FBBF24] rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               >
                 EXIT (ESC)
               </button>
@@ -778,9 +984,9 @@ export default function App() {
           {hudStats.bannerText && (
             <div
               data-testid="wave-banner"
-              className="fixed inset-x-0 top-[18%] flex flex-col items-center justify-center pointer-events-none select-none"
+              className="fixed inset-x-0 top-[20%] flex flex-col items-center justify-center pointer-events-none select-none z-10"
             >
-              <div className="px-6 py-2.5 rounded-lg bg-[#0D1218]/72 backdrop-blur-sm border border-[#1E2A38]/80 text-center">
+              <div className="px-6 py-2.5 rounded-lg bg-[#0D1218]/84 border border-[#1E2A38]/85 text-center">
                 <p className="font-display text-2xl sm:text-3xl font-bold tracking-[0.22em] text-[#F2F6FA]">
                   {hudStats.bannerText}
                 </p>
@@ -793,64 +999,8 @@ export default function App() {
             </div>
           )}
 
-          {isTouchDevice ? (
-            <div className="flex flex-col gap-2">
-              <div className="flex items-end justify-between gap-4">
-                <div
-                  data-testid="touch-controls-left"
-                  className="pointer-events-auto flex items-center gap-2 select-none"
-                >
-                  <button
-                    type="button"
-                    aria-label="Rotate ship left"
-                    data-testid="touch-left"
-                    style={{ touchAction: 'none' }}
-                    {...bindTouchButton('left')}
-                    className="min-w-[52px] min-h-[52px] rounded-xl bg-[#0D1218]/65 backdrop-blur-sm border border-[#2A394C]/85 text-[#F2F6FA] text-lg font-bold active:bg-[#F59E0B]/25 active:border-[#F59E0B] select-none flex items-center justify-center cursor-pointer"
-                  >
-                    &#9664;
-                  </button>
-                  <button
-                    type="button"
-                    aria-label="Rotate ship right"
-                    data-testid="touch-right"
-                    style={{ touchAction: 'none' }}
-                    {...bindTouchButton('right')}
-                    className="min-w-[52px] min-h-[52px] rounded-xl bg-[#0D1218]/65 backdrop-blur-sm border border-[#2A394C]/85 text-[#F2F6FA] text-lg font-bold active:bg-[#F59E0B]/25 active:border-[#F59E0B] select-none flex items-center justify-center cursor-pointer"
-                  >
-                    &#9654;
-                  </button>
-                  <button
-                    type="button"
-                    aria-label="Thrust forward"
-                    data-testid="touch-thrust"
-                    style={{ touchAction: 'none' }}
-                    {...bindTouchButton('thrust')}
-                    className="min-w-[78px] min-h-[52px] px-3 rounded-xl bg-[#F59E0B]/18 backdrop-blur-sm border border-[#F59E0B]/55 text-[#FDE68A] font-mono text-[11px] font-semibold tracking-wider active:bg-[#F59E0B]/40 select-none flex items-center justify-center cursor-pointer"
-                  >
-                    THRUST
-                  </button>
-                </div>
-
-                <button
-                  type="button"
-                  aria-label="Fire laser"
-                  data-testid="touch-fire"
-                  style={{ touchAction: 'none' }}
-                  {...bindTouchButton('fire')}
-                  className="pointer-events-auto min-w-[68px] min-h-[68px] rounded-full bg-[#38BDF8]/18 backdrop-blur-sm border-2 border-[#38BDF8]/65 text-[#BAE6FD] font-mono text-xs font-semibold tracking-wider active:bg-[#38BDF8]/40 select-none flex items-center justify-center cursor-pointer"
-                >
-                  FIRE
-                </button>
-              </div>
-              <div className="flex justify-center">
-                <p className="font-mono text-[10px] tracking-[0.1em] text-[#8FA4BA]/85 bg-[#0D1218]/45 px-3 py-0.5 rounded-md border border-[#1E2A38]/50 whitespace-nowrap">
-                  TOUCH CONTROLS · TAP EXIT TO RETURN
-                </p>
-              </div>
-            </div>
-          ) : (
-            <div className="flex justify-center">
+          {!isTouchDevice && !forceTouchControls && (
+            <div className="relative z-10 flex justify-center">
               <p className="font-mono text-[10px] sm:text-[11px] tracking-[0.1em] sm:tracking-[0.14em] text-[#8FA4BA]/85 bg-[#0D1218]/45 px-3 py-1 rounded-md border border-[#1E2A38]/50 whitespace-nowrap">
                 WASD / ARROWS · SPACE TO FIRE · ESC TO EXIT
               </p>

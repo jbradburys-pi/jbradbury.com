@@ -505,5 +505,68 @@ test('escalating wave compositions, dreadnought spread volleys, tiered scores, a
   assert.equal(state.projectiles.filter((p) => p.owner === 'drone' && p.accent === 'rose').length, 3);
 });
 
+test('analog twin-stick thrust, aim, gyro steering, auto-fire, and step events work', () => {
+  const rng = createSeededRng(707);
+  const state = createInitialSkirmishState(1200, 800, rng);
+  startPlaySession(state, 0, rng);
+  state.asteroids = [];
+  state.drones = [];
+  state.projectiles = [];
+  state.player.x = 600;
+  state.player.y = 400;
+  state.player.vx = 0;
+  state.player.vy = 0;
+  state.player.angle = -Math.PI * 0.5;
+  state.player.fireCooldown = 0;
+
+  const events = {
+    playerFired: false,
+    enemyHit: false,
+    enemyDestroyed: false,
+    asteroidBounce: false,
+  };
+
+  // Twin-stick: move right at half strength while aiming straight down and auto-firing
+  const stickInput = {
+    ...createEmptyManualInput(),
+    moveX: 0.5,
+    moveY: 0,
+    aimX: 0,
+    aimY: 1,
+    fire: true,
+  };
+  for (let i = 0; i < 6; i += 1) {
+    stepSkirmishState(state, 0.03, rng, stickInput, events);
+  }
+  assert.ok(state.player.vx > 0);
+  assert.ok(Math.abs(state.player.angle - Math.PI * 0.5) < 0.25);
+  assert.ok(state.projectiles.some((p) => p.owner === 'player'));
+
+  // Gyro steer rotates smoothly right
+  const prevAngle = state.player.angle;
+  stepSkirmishState(
+    state,
+    0.04,
+    rng,
+    { ...createEmptyManualInput(), steer: 0.8 },
+    events
+  );
+  assert.ok(state.player.angle > prevAngle);
+
+  // autoFire fires in fullscreenPlay without holding fire button
+  state.player.fireCooldown = 0;
+  state.projectiles = [];
+  stepSkirmishState(
+    state,
+    0.03,
+    rng,
+    { ...createEmptyManualInput(), autoFire: true },
+    events
+  );
+  assert.equal(events.playerFired, true);
+  assert.ok(state.projectiles.some((p) => p.owner === 'player'));
+});
+
+
 
 

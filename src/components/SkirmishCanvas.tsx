@@ -1,6 +1,7 @@
 import { useEffect, useRef, type MutableRefObject } from 'react';
 import {
   createEmptyManualInput,
+  createEmptyStepEvents,
   createInitialSkirmishState,
   exitPlaySession,
   getDpr,
@@ -20,6 +21,7 @@ import {
   type Spark,
   type WireframeShard,
 } from '../utils/skirmishEngine';
+import { canTriggerHaptic, triggerHaptic } from '../utils/mobileControls';
 
 export interface ArcadeHudStats {
   score: number;
@@ -37,6 +39,8 @@ interface SkirmishCanvasProps {
   playMode?: boolean;
   initialBestScore?: number;
   touchInputRef?: MutableRefObject<ManualInput>;
+  shipScreenPosRef?: MutableRefObject<{ x: number; y: number }>;
+  hapticsEnabled?: boolean;
   onExitPlayMode?: () => void;
   onHudStatsChange?: (stats: ArcadeHudStats) => void;
   onThrustChargeChange?: (charge: number) => void;
@@ -519,6 +523,8 @@ export function SkirmishCanvas({
   playMode = false,
   initialBestScore = 0,
   touchInputRef,
+  shipScreenPosRef,
+  hapticsEnabled = true,
   onExitPlayMode,
   onHudStatsChange,
   onThrustChargeChange,
@@ -531,10 +537,21 @@ export function SkirmishCanvas({
   const hudStatsCallbackRef = useRef(onHudStatsChange);
   const thrustChargeCallbackRef = useRef(onThrustChargeChange);
   const playModeRef = useRef<boolean>(playMode);
+  const hapticsEnabledRef = useRef<boolean>(hapticsEnabled);
   const initialBestScoreRef = useRef<number>(initialBestScore);
   const lastReportedModeRef = useRef<PilotMode>(pilotMode);
   const lastReportedHudKeyRef = useRef<string>('');
   const lastReportedChargeRef = useRef<number>(-1);
+  const lastHapticRef = useRef<{ fire: number; hit: number; destroy: number; bounce: number }>({
+    fire: 0,
+    hit: 0,
+    destroy: 0,
+    bounce: 0,
+  });
+
+  useEffect(() => {
+    hapticsEnabledRef.current = hapticsEnabled;
+  }, [hapticsEnabled]);
 
   useEffect(() => {
     modeCallbackRef.current = onPilotModeChange;
@@ -629,8 +646,8 @@ export function SkirmishCanvas({
     };
 
     const configureSize = () => {
-      const width = window.innerWidth;
-      const height = window.innerHeight;
+      const width = Math.round(window.visualViewport?.width ?? window.innerWidth);
+      const height = Math.round(window.visualViewport?.height ?? window.innerHeight);
       const dpr = getDpr(window.devicePixelRatio);
       canvas.width = Math.round(width * dpr);
       canvas.height = Math.round(height * dpr);
@@ -645,6 +662,10 @@ export function SkirmishCanvas({
       } else {
         resizeSkirmishState(stateRef.current, width, height);
         stateRef.current.fullscreenPlay = playModeRef.current;
+      }
+      if (shipScreenPosRef && stateRef.current) {
+        shipScreenPosRef.current.x = stateRef.current.player.x;
+        shipScreenPosRef.current.y = stateRef.current.player.y;
       }
     };
 
@@ -697,6 +718,29 @@ export function SkirmishCanvas({
       }
     };
 
+    const stepEvents = createEmptyStepEvents();
+
+    const maybeVibrate = () => {
+      if (!playModeRef.current || !hapticsEnabledRef.current) return;
+      if (typeof navigator === 'undefined' || typeof navigator.vibrate !== 'function') return;
+      const vibrateFn = navigator.vibrate.bind(navigator);
+      const now = performance.now();
+      const last = lastHapticRef.current;
+      if (stepEvents.enemyDestroyed && canTriggerHaptic(last.destroy, now, 80)) {
+        last.destroy = now;
+        triggerHaptic(vibrateFn, 18);
+      } else if (stepEvents.enemyHit && canTriggerHaptic(last.hit, now, 65)) {
+        last.hit = now;
+        triggerHaptic(vibrateFn, 10);
+      } else if (stepEvents.asteroidBounce && canTriggerHaptic(last.bounce, now, 140)) {
+        last.bounce = now;
+        triggerHaptic(vibrateFn, 14);
+      } else if (stepEvents.playerFired && canTriggerHaptic(last.fire, now, 110)) {
+        last.fire = now;
+        triggerHaptic(vibrateFn, 8);
+      }
+    };
+
     const startLoop = () => {
       if (rafId || document.hidden) return;
       lastTs = 0;
@@ -718,9 +762,20 @@ export function SkirmishCanvas({
                 thrust: kb.thrust || touch.thrust,
                 brake: kb.brake || touch.brake,
                 fire: kb.fire || touch.fire,
+                moveX: touch.moveX,
+                moveY: touch.moveY,
+                aimX: touch.aimX,
+                aimY: touch.aimY,
+                steer: touch.steer,
+                autoFire: touch.autoFire,
               }
             : kb;
-          stepSkirmishState(sim, dt, Math.random, combinedInput);
+          stepSkirmishState(sim, dt, Math.random, combinedInput, stepEvents);
+          if (shipScreenPosRef) {
+            shipScreenPosRef.current.x = sim.player.x;
+            shipScreenPosRef.current.y = sim.player.y;
+          }
+          maybeVibrate();
           reportModeIfChanged(sim.mode);
           reportHudIfChanged(sim);
           renderSkirmish(ctx, sim);
@@ -828,6 +883,8 @@ export function SkirmishCanvas({
     window.addEventListener('blur', clearHeldKeys);
     document.addEventListener('visibilitychange', handleVisibilityChange);
     window.addEventListener('resize', handleResize);
+    window.addEventListener('orientationchange', handleResize);
+    window.visualViewport?.addEventListener('resize', handleResize);
 
     return () => {
       stopLoop();
@@ -838,6 +895,8 @@ export function SkirmishCanvas({
       window.removeEventListener('blur', clearHeldKeys);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
       window.removeEventListener('resize', handleResize);
+      window.removeEventListener('orientationchange', handleResize);
+      window.visualViewport?.removeEventListener('resize', handleResize);
     };
   }, [enabled]);
 

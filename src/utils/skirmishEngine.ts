@@ -17,6 +17,32 @@ export interface ManualInput {
   thrust: boolean;
   brake: boolean;
   fire: boolean;
+  /** Analog directional thrust in screen space (magnitude 0..1) */
+  moveX?: number;
+  moveY?: number;
+  /** Analog aim direction in screen space */
+  aimX?: number;
+  aimY?: number;
+  /** Analog steering (-1..1) for tilt/gyro control */
+  steer?: number;
+  /** Optional continuous auto-fire override during active play mode */
+  autoFire?: boolean;
+}
+
+export interface StepEvents {
+  playerFired: boolean;
+  enemyHit: boolean;
+  enemyDestroyed: boolean;
+  asteroidBounce: boolean;
+}
+
+export function createEmptyStepEvents(): StepEvents {
+  return {
+    playerFired: false,
+    enemyHit: false,
+    enemyDestroyed: false,
+    asteroidBounce: false,
+  };
 }
 
 export interface PatrolAnchor {
@@ -271,7 +297,15 @@ export function createEmptyManualInput(): ManualInput {
 
 export function hasActiveManualInput(input?: ManualInput): boolean {
   if (!input) return false;
-  return input.left || input.right || input.thrust || input.brake || input.fire;
+  if (input.left || input.right || input.thrust || input.brake || input.fire) {
+    return true;
+  }
+  const moveMag = Math.hypot(input.moveX ?? 0, input.moveY ?? 0);
+  if (moveMag > 0.05) return true;
+  const aimMag = Math.hypot(input.aimX ?? 0, input.aimY ?? 0);
+  if (aimMag > 0.05) return true;
+  if (Math.abs(input.steer ?? 0) > 0.01) return true;
+  return false;
 }
 
 export function mapKeyToControl(code: string, key = ''): ControlAction | null {
@@ -1030,7 +1064,8 @@ function updatePlayer(
   state: SkirmishState,
   dt: number,
   rng: () => number,
-  manualInput?: ManualInput
+  manualInput?: ManualInput,
+  events?: StepEvents
 ): void {
   const { player, anchors, drones, projectiles } = state;
   player.evadeCooldown = Math.max(0, player.evadeCooldown - dt);
@@ -1113,17 +1148,52 @@ function updatePlayer(
     }
   }
 
-  const isManualThrusting = state.mode === 'manual' && Boolean(manualInput?.thrust);
+  const rawMoveX = manualInput?.moveX ?? 0;
+  const rawMoveY = manualInput?.moveY ?? 0;
+  const rawMoveMag = Math.hypot(rawMoveX, rawMoveY);
+  const moveMag = Math.min(1, rawMoveMag);
+  const hasAnalogMove = moveMag > 0.05;
+
+  const rawAimX = manualInput?.aimX ?? 0;
+  const rawAimY = manualInput?.aimY ?? 0;
+  const hasAnalogAim = Math.hypot(rawAimX, rawAimY) > 0.05;
+
+  const steerVal = Math.max(-1, Math.min(1, manualInput?.steer ?? 0));
+  const hasAnalogSteer = Math.abs(steerVal) > 0.01;
+
+  const isManualThrusting =
+    state.mode === 'manual' && (Boolean(manualInput?.thrust) || hasAnalogMove);
   player.thrustCharge = stepThrustCharge(player.thrustCharge, isManualThrusting, dt);
 
   let manualThrustLevel = 0;
   if (state.mode === 'manual' && manualInput) {
     const turnRate = 3.75;
-    if (manualInput.left) player.angle = normalizeAngle(player.angle - turnRate * dt);
-    if (manualInput.right) player.angle = normalizeAngle(player.angle + turnRate * dt);
+    if (hasAnalogAim) {
+      const desiredAngle = Math.atan2(rawAimY, rawAimX);
+      const diff = normalizeAngle(desiredAngle - player.angle);
+      player.angle = normalizeAngle(player.angle + diff * Math.min(1, dt * 22));
+    } else if (manualInput.left || manualInput.right || hasAnalogSteer) {
+      if (manualInput.left) player.angle = normalizeAngle(player.angle - turnRate * dt);
+      if (manualInput.right) player.angle = normalizeAngle(player.angle + turnRate * dt);
+      if (hasAnalogSteer) {
+        player.angle = normalizeAngle(player.angle + steerVal * turnRate * 1.15 * dt);
+      }
+    } else if (hasAnalogMove) {
+      const moveAngle = Math.atan2(rawMoveY, rawMoveX);
+      const diff = normalizeAngle(moveAngle - player.angle);
+      player.angle = normalizeAngle(player.angle + diff * Math.min(1, dt * 12));
+    }
     player.targetAngle = player.angle;
 
-    if (manualInput.thrust) {
+    if (hasAnalogMove) {
+      const nx = rawMoveX / rawMoveMag;
+      const ny = rawMoveY / rawMoveMag;
+      const rampFactor = getThrustRampFactor(player.thrustCharge);
+      const analogAccel = 245 * rampFactor * moveMag;
+      ax += nx * analogAccel;
+      ay += ny * analogAccel;
+      manualThrustLevel = Math.max(0.28 + 0.34 * moveMag, player.thrustCharge * moveMag);
+    } else if (manualInput.thrust) {
       const rampFactor = getThrustRampFactor(player.thrustCharge);
       const thrustAccel = 240 * rampFactor;
       ax += Math.cos(player.angle) * thrustAccel;
@@ -1143,9 +1213,12 @@ function updatePlayer(
       manualThrustLevel = Math.max(manualThrustLevel, 0.35);
     }
 
-    if (manualInput.fire && player.fireCooldown <= 0) {
+    const shouldFire =
+      Boolean(manualInput.fire) || (Boolean(manualInput.autoFire) && state.fullscreenPlay);
+    if (shouldFire && player.fireCooldown <= 0) {
       firePlayerBurst(state, player.angle, 2, true);
       player.fireCooldown = 0.22;
+      if (events) events.playerFired = true;
     }
   }
 
@@ -1499,7 +1572,12 @@ function updateDrones(state: SkirmishState, dt: number, rng: () => number): void
   }
 }
 
-function updateAsteroids(state: SkirmishState, dt: number, rng: () => number): void {
+function updateAsteroids(
+  state: SkirmishState,
+  dt: number,
+  rng: () => number,
+  events?: StepEvents
+): void {
   const { asteroids, player, drones } = state;
   const playActive = state.fullscreenPlay;
 
@@ -1550,6 +1628,7 @@ function updateAsteroids(state: SkirmishState, dt: number, rng: () => number): v
       const contactY = ast.y + shipBounce.ny * ast.radius;
       emitBurst(state, contactX, contactY, 'amber', playActive ? 6 : 3, 28, 76, rng);
       emitBurst(state, contactX, contactY, 'slate', playActive ? 4 : 2, 18, 56, rng);
+      if (events && playActive) events.asteroidBounce = true;
     }
 
     // Keep drones smoothly deflected around solid asteroids during active skirmish
@@ -1579,7 +1658,12 @@ function updateAsteroids(state: SkirmishState, dt: number, rng: () => number): v
   }
 }
 
-function updateProjectiles(state: SkirmishState, dt: number, rng: () => number): void {
+function updateProjectiles(
+  state: SkirmishState,
+  dt: number,
+  rng: () => number,
+  events?: StepEvents
+): void {
   const { projectiles, drones, asteroids, player } = state;
 
   for (let i = projectiles.length - 1; i >= 0; i -= 1) {
@@ -1619,8 +1703,10 @@ function updateProjectiles(state: SkirmishState, dt: number, rng: () => number):
         ) {
           dr.hp -= 1;
           dr.hitFlash = 1;
+          if (events) events.enemyHit = true;
           emitBurst(state, p.x, p.y, dr.accent, state.mode === 'manual' ? 6 : 5, 34, 86, rng);
           if (dr.hp <= 0) {
+            if (events) events.enemyDestroyed = true;
             emitWireframeShatter(state, dr.x, dr.y, dr.accent, dr.radius, rng);
             if (state.mode === 'manual') {
               drones.splice(dIdx, 1);
@@ -1700,8 +1786,16 @@ export function stepSkirmishState(
   state: SkirmishState,
   rawDt: number,
   rng: () => number = Math.random,
-  manualInput?: ManualInput
+  manualInput?: ManualInput,
+  events?: StepEvents
 ): void {
+  if (events) {
+    events.playerFired = false;
+    events.enemyHit = false;
+    events.enemyDestroyed = false;
+    events.asteroidBounce = false;
+  }
+
   const dt = clampDt(rawDt);
   if (dt <= 0) return;
 
@@ -1710,7 +1804,7 @@ export function stepSkirmishState(
     state.waveBannerTimer = Math.max(0, state.waveBannerTimer - dt);
   }
 
-  updatePlayer(state, dt, rng, manualInput);
+  updatePlayer(state, dt, rng, manualInput, events);
 
   if (state.fullscreenPlay) {
     state.respawnTimers.length = 0;
@@ -1759,8 +1853,8 @@ export function stepSkirmishState(
   }
 
   updateDrones(state, dt, rng);
-  updateAsteroids(state, dt, rng);
-  updateProjectiles(state, dt, rng);
+  updateAsteroids(state, dt, rng, events);
+  updateProjectiles(state, dt, rng, events);
 
   if (
     state.fullscreenPlay &&
