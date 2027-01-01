@@ -38,10 +38,11 @@ describe('getNextTabIndex', () => {
 });
 
 describe('countActiveAudioControls', () => {
-  it('counts FX, SID, and Music only when tracks exist', () => {
+  it('counts FX, SFX, SID, and Music only when tracks exist', () => {
     assert.equal(countActiveAudioControls(false, false, false, true), 0);
     assert.equal(countActiveAudioControls(true, false, false, true), 1);
     assert.equal(countActiveAudioControls(true, true, true, false), 2);
     assert.equal(countActiveAudioControls(true, true, true, true), 3);
+    assert.equal(countActiveAudioControls(true, true, true, true, true), 4);
   });
 });

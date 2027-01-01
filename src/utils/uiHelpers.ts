@@ -41,10 +41,12 @@ export function countActiveAudioControls(
   fxEnabled: boolean,
   sidEnabled: boolean,
   musicEnabled: boolean,
-  hasTracks: boolean
+  hasTracks: boolean,
+  sfxEnabled = false
 ): number {
   let count = 0;
   if (fxEnabled) count += 1;
+  if (sfxEnabled) count += 1;
   if (sidEnabled) count += 1;
   if (musicEnabled && hasTracks) count += 1;
   return count;

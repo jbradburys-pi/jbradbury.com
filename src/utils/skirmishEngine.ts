@@ -44,17 +44,47 @@ export interface ManualInput {
 
 export interface StepEvents {
   playerFired: boolean;
+  playerWeapon: PlayerWeapon | null;
+  playerThrusting: boolean;
+  playerThrustCharge: number;
+  playerBraking: boolean;
+  droneFired: boolean;
+  droneArchetype: EnemyArchetype | null;
   enemyHit: boolean;
   enemyDestroyed: boolean;
+  destroyedHeavy: boolean;
   asteroidBounce: boolean;
+  asteroidShotHit: boolean;
+  playerGrazed: boolean;
+  powerDropSpawned: boolean;
+  powerUpCollected: boolean;
+  waveStarted: boolean;
+  waveCleared: boolean;
+  sectorCleared: boolean;
+  droneWarped: boolean;
 }
 
 export function createEmptyStepEvents(): StepEvents {
   return {
     playerFired: false,
+    playerWeapon: null,
+    playerThrusting: false,
+    playerThrustCharge: 0,
+    playerBraking: false,
+    droneFired: false,
+    droneArchetype: null,
     enemyHit: false,
     enemyDestroyed: false,
+    destroyedHeavy: false,
     asteroidBounce: false,
+    asteroidShotHit: false,
+    playerGrazed: false,
+    powerDropSpawned: false,
+    powerUpCollected: false,
+    waveStarted: false,
+    waveCleared: false,
+    sectorCleared: false,
+    droneWarped: false,
   };
 }
 
@@ -1409,8 +1439,16 @@ function updatePlayer(
         settings?.speed ?? 430
       );
       player.fireCooldown = settings?.cooldown ?? 0.22;
-      if (events) events.playerFired = true;
+      if (events) {
+        events.playerFired = true;
+        events.playerWeapon = player.weapon;
+      }
     }
+  }
+  if (events) {
+    events.playerThrusting = isManualThrusting;
+    events.playerThrustCharge = player.thrustCharge;
+    events.playerBraking = state.mode === 'manual' && Boolean(manualInput?.brake);
   }
 
   // Integrate velocity with soft space drag (gentler damping in manual for weighty inertia)
@@ -1521,7 +1559,12 @@ function updatePlayer(
   }
 }
 
-function updateDrones(state: SkirmishState, dt: number, rng: () => number): void {
+function updateDrones(
+  state: SkirmishState,
+  dt: number,
+  rng: () => number,
+  events?: StepEvents
+): void {
   const { player, drones } = state;
   const isManual = state.mode === 'manual';
 
@@ -1597,12 +1640,17 @@ function updateDrones(state: SkirmishState, dt: number, rng: () => number): void
         });
         dr.shotsRemaining -= 1;
         dr.shotCooldown = randRange(rng, 0.58, 0.85);
+        if (events) {
+          events.droneFired = true;
+          events.droneArchetype = dr.archetype;
+        }
       }
 
       if ((dr.shotsRemaining <= 0 && dr.shotCooldown <= -0.35) || dr.phaseTimer <= 0) {
         dr.phase = 'warp';
         dr.phaseTimer = 0.65;
         dr.warpProgress = 0;
+        if (events) events.droneWarped = true;
         pushSpark(state, {
           x: dr.x,
           y: dr.y,
@@ -1705,6 +1753,10 @@ function updateDrones(state: SkirmishState, dt: number, rng: () => number): void
               dr.archetype === 'bomber'
                 ? randRange(rng, 2.5, 3.2)
                 : randRange(rng, 2.15, 2.85);
+            if (events) {
+              events.droneFired = true;
+              events.droneArchetype = dr.archetype;
+            }
           } else if (dr.archetype === 'interceptor' || dr.archetype === 'phantom' || dr.archetype === 'gunship') {
             dr.skirmishShotBurst = 2;
             dr.shotCooldown = 0.04;
@@ -1755,6 +1807,10 @@ function updateDrones(state: SkirmishState, dt: number, rng: () => number): void
               maxLife: 2.6,
               accent: dr.accent,
             });
+          }
+          if (events) {
+            events.droneFired = true;
+            events.droneArchetype = dr.archetype;
           }
           dr.skirmishShotBurst -= 1;
           dr.shotCooldown =
@@ -1908,6 +1964,7 @@ function updateProjectiles(
         if (distToSegment(ast.x, ast.y, prevX, prevY, p.x, p.y) <= ast.radius) {
           ast.hitFlash = Math.max(ast.hitFlash, 0.9);
           emitBurst(state, p.x, p.y, p.owner === 'player' ? 'gold' : 'slate', 4, 24, 68, rng);
+          if (events) events.asteroidShotHit = true;
           remove = true;
           break;
         }
@@ -1927,7 +1984,11 @@ function updateProjectiles(
           if (events) events.enemyHit = true;
           emitBurst(state, p.x, p.y, dr.accent, state.mode === 'manual' ? 6 : 5, 34, 86, rng);
           if (dr.hp <= 0) {
-            if (events) events.enemyDestroyed = true;
+            const heavy = isHeavyArchetype(dr.archetype);
+            if (events) {
+              events.enemyDestroyed = true;
+              if (heavy) events.destroyedHeavy = true;
+            }
             emitWireframeShatter(
               state,
               dr.x,
@@ -1935,7 +1996,7 @@ function updateProjectiles(
               dr.accent,
               dr.radius,
               rng,
-              isHeavyArchetype(dr.archetype)
+              heavy
             );
             if (state.mode === 'manual') {
               drones.splice(dIdx, 1);
@@ -1946,6 +2007,7 @@ function updateProjectiles(
               );
               if (state.fullscreenPlay && rng() < 0.24) {
                 spawnPowerDrop(state, dr.x, dr.y, rng);
+                if (events) events.powerDropSpawned = true;
               }
               if (state.score > state.bestScore) {
                 state.bestScore = state.score;
@@ -1970,6 +2032,7 @@ function updateProjectiles(
       if (dist(p.x, p.y, player.x, player.y) <= 13) {
         // Low-noise grazing spark deflection rather than destruction
         emitBurst(state, p.x, p.y, 'amber', 4, 24, 60, rng);
+        if (events) events.playerGrazed = true;
         remove = true;
       }
     }
@@ -1984,7 +2047,8 @@ function updatePowerDrops(
   state: SkirmishState,
   dt: number,
   input: ManualInput | undefined,
-  rng: () => number
+  rng: () => number,
+  events?: StepEvents
 ): void {
   const isThrusting =
     Boolean(input?.thrust) || Math.hypot(input?.moveX ?? 0, input?.moveY ?? 0) > 0.05;
@@ -2007,6 +2071,7 @@ function updatePowerDrops(
       state.player.weaponTimer = POWER_DROP_LIFETIME;
       state.powerDrops.splice(i, 1);
       emitBurst(state, drop.x, drop.y, 'gold', 12, 34, 104, rng);
+      if (events) events.powerUpCollected = true;
     }
   }
 }
@@ -2064,9 +2129,24 @@ export function stepSkirmishState(
 ): void {
   if (events) {
     events.playerFired = false;
+    events.playerWeapon = null;
+    events.playerThrusting = false;
+    events.playerThrustCharge = 0;
+    events.playerBraking = false;
+    events.droneFired = false;
+    events.droneArchetype = null;
     events.enemyHit = false;
     events.enemyDestroyed = false;
+    events.destroyedHeavy = false;
     events.asteroidBounce = false;
+    events.asteroidShotHit = false;
+    events.playerGrazed = false;
+    events.powerDropSpawned = false;
+    events.powerUpCollected = false;
+    events.waveStarted = false;
+    events.waveCleared = false;
+    events.sectorCleared = false;
+    events.droneWarped = false;
   }
 
   const dt = clampDt(rawDt);
@@ -2085,6 +2165,7 @@ export function stepSkirmishState(
       state.waveBreatherTimer -= dt;
       if (state.waveBreatherTimer <= 0) {
         beginWave(state, state.wave + 1, rng);
+        if (events) events.waveStarted = true;
       }
     } else if (state.wavePhase === 'active') {
       if (state.waveQueue.length > 0 && state.drones.length < SKIRMISH_LIMITS.maxActiveDronesPlay) {
@@ -2125,10 +2206,10 @@ export function stepSkirmishState(
     }
   }
 
-  updateDrones(state, dt, rng);
+  updateDrones(state, dt, rng, events);
   updateAsteroids(state, dt, rng, events);
   updateProjectiles(state, dt, rng, events);
-  updatePowerDrops(state, dt, manualInput, rng);
+  updatePowerDrops(state, dt, manualInput, rng, events);
 
   if (
     state.fullscreenPlay &&
@@ -2147,12 +2228,14 @@ export function stepSkirmishState(
       state.waveBannerTimer = Number.POSITIVE_INFINITY;
       state.waveBannerText = 'SECTOR CLEARED';
       state.waveBannerSubtext = `ALL ${MAX_DIFFICULTY_LEVEL} LEVELS COMPLETE · +${bonus} BONUS`;
+      if (events) events.sectorCleared = true;
     } else {
       state.wavePhase = 'breather';
       state.waveBreatherTimer = SKIRMISH_LIMITS.waveBreatherDuration;
       state.waveBannerTimer = SKIRMISH_LIMITS.waveBreatherDuration;
       state.waveBannerText = `WAVE ${state.wave} CLEAR`;
       state.waveBannerSubtext = `+${bonus} BONUS`;
+      if (events) events.waveCleared = true;
     }
   }
 

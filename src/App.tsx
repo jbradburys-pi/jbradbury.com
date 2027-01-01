@@ -15,10 +15,22 @@ import {
 } from './components/SkirmishCanvas';
 import { SpotlightSection } from './components/SpotlightSection';
 import {
+  SID_DEFAULT_VOLUME_PERCENT,
   SID_STORAGE_KEY,
+  SID_VOLUME_STORAGE_KEY,
   createSidMusicEngine,
   readStoredSidPreference,
 } from './audio/sidMusic.js';
+import {
+  SFX_DEFAULT_VOLUME_PERCENT,
+  SFX_ENABLED_STORAGE_KEY,
+  SFX_VOLUME_STORAGE_KEY,
+  clampVolumePercent,
+  createSkirmishSfxEngine,
+  readStoredSfxEnabled,
+  readStoredVolumePercent,
+  type SkirmishSfxEngine,
+} from './audio/skirmishSfx';
 import { apps as sourceApps } from './data/apps.js';
 import type { FilterCategory, PortfolioApp } from './types';
 import {
@@ -39,13 +51,17 @@ import {
   readStoredFxPreference,
   type ManualInput,
   type PilotMode,
+  type SkirmishState,
+  type StepEvents,
 } from './utils/skirmishEngine';
 import { detectTouchInput } from './utils/uiHelpers';
 import {
-  MUSIC_DEFAULT_VOLUME,
+  MUSIC_DEFAULT_VOLUME_PERCENT,
   MUSIC_ENABLED_STORAGE_KEY,
   MUSIC_TRACK_STORAGE_KEY,
+  MUSIC_VOLUME_STORAGE_KEY,
   buildTracksFromGlob,
+  musicPercentToGain,
   readStoredMusicEnabled,
   resolveSelectedTrackId,
 } from './utils/musicTracks';
@@ -113,11 +129,41 @@ function loadInitialFxEnabled(): boolean {
   }
 }
 
+function loadInitialSfxEnabled(): boolean {
+  try {
+    return readStoredSfxEnabled(window.localStorage.getItem(SFX_ENABLED_STORAGE_KEY));
+  } catch {
+    return true;
+  }
+}
+
+function loadInitialSfxVolume(): number {
+  try {
+    return readStoredVolumePercent(
+      window.localStorage.getItem(SFX_VOLUME_STORAGE_KEY),
+      SFX_DEFAULT_VOLUME_PERCENT
+    );
+  } catch {
+    return SFX_DEFAULT_VOLUME_PERCENT;
+  }
+}
+
 function loadInitialSidEnabled(): boolean {
   try {
     return readStoredSidPreference(window.localStorage.getItem(SID_STORAGE_KEY));
   } catch {
     return false;
+  }
+}
+
+function loadInitialSidVolume(): number {
+  try {
+    return readStoredVolumePercent(
+      window.localStorage.getItem(SID_VOLUME_STORAGE_KEY),
+      SID_DEFAULT_VOLUME_PERCENT
+    );
+  } catch {
+    return SID_DEFAULT_VOLUME_PERCENT;
   }
 }
 
@@ -127,6 +173,17 @@ function loadInitialMusicEnabled(): boolean {
     return readStoredMusicEnabled(window.localStorage.getItem(MUSIC_ENABLED_STORAGE_KEY));
   } catch {
     return false;
+  }
+}
+
+function loadInitialMusicVolume(): number {
+  try {
+    return readStoredVolumePercent(
+      window.localStorage.getItem(MUSIC_VOLUME_STORAGE_KEY),
+      MUSIC_DEFAULT_VOLUME_PERCENT
+    );
+  } catch {
+    return MUSIC_DEFAULT_VOLUME_PERCENT;
   }
 }
 
@@ -170,8 +227,12 @@ function loadInitialAutoFire(): boolean {
 export default function App() {
   const [apps, setApps] = useState<PortfolioApp[]>(loadInitialApps);
   const [fxEnabled, setFxEnabled] = useState<boolean>(loadInitialFxEnabled);
+  const [sfxEnabled, setSfxEnabled] = useState<boolean>(loadInitialSfxEnabled);
+  const [sfxVolume, setSfxVolume] = useState<number>(loadInitialSfxVolume);
   const [sidEnabled, setSidEnabled] = useState<boolean>(loadInitialSidEnabled);
+  const [sidVolume, setSidVolume] = useState<number>(loadInitialSidVolume);
   const [musicEnabled, setMusicEnabled] = useState<boolean>(loadInitialMusicEnabled);
+  const [musicVolume, setMusicVolume] = useState<number>(loadInitialMusicVolume);
   const [selectedTrackId, setSelectedTrackId] = useState<string>(loadInitialTrackId);
   const [pilotMode, setPilotMode] = useState<PilotMode>('auto');
   const [playMode, setPlayMode] = useState(false);
@@ -195,11 +256,13 @@ export default function App() {
   const shipScreenPosRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
   const thrustBarRef = useRef<HTMLDivElement | null>(null);
   const controlsMenuRef = useRef<HTMLDivElement | null>(null);
+  const audioMenuRef = useRef<HTMLDivElement | null>(null);
   const [controlScheme, setControlScheme] = useState<MobileControlScheme>(
     loadInitialControlScheme
   );
   const [autoFire, setAutoFire] = useState<boolean>(loadInitialAutoFire);
   const [controlsMenuOpen, setControlsMenuOpen] = useState<boolean>(false);
+  const [audioMenuOpen, setAudioMenuOpen] = useState<boolean>(false);
   const [forceTouchControls, setForceTouchControls] = useState<boolean>(false);
   const [gamepadInfo, setGamepadInfo] = useState<GamepadStatusInfo>({
     connected: false,
@@ -217,6 +280,7 @@ export default function App() {
       coarse
     );
   });
+  const sfxEngineRef = useRef<SkirmishSfxEngine | null>(null);
   const sidEngineRef = useRef<ReturnType<typeof createSidMusicEngine> | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const activeAudioUrlRef = useRef<string>('');
@@ -270,11 +334,63 @@ export default function App() {
     return () => mq.removeEventListener('change', syncTouch);
   }, []);
 
+  // Initialize Sound Effects synthesizer without grabbing audio focus until gesture
+  useEffect(() => {
+    const sfx = createSkirmishSfxEngine();
+    sfxEngineRef.current = sfx;
+    sfx.setEnabled(sfxEnabled);
+    sfx.setVolume(sfxVolume);
+    sfx.setHidden(document.hidden);
+
+    const handleVisibility = () => {
+      sfx.setHidden(document.hidden);
+    };
+    document.addEventListener('visibilitychange', handleVisibility);
+
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibility);
+      sfx.dispose();
+      sfxEngineRef.current = null;
+    };
+    // Intentionally initialize once on mount; live settings sync in effects below
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    sfxEngineRef.current?.setEnabled(sfxEnabled);
+  }, [sfxEnabled]);
+
+  useEffect(() => {
+    sfxEngineRef.current?.setVolume(sfxVolume);
+  }, [sfxVolume]);
+
+  // Unlock SFX AudioContext cleanly on the first user gesture when SFX is enabled
+  useEffect(() => {
+    if (!sfxEnabled) return;
+    const unlock = (event: Event) => {
+      const target = event.target as HTMLElement | null;
+      if (target?.closest?.('[data-testid="sfx-toggle"], [data-testid="play-sfx-toggle"]')) {
+        return;
+      }
+      sfxEngineRef.current?.unlockFromGesture();
+    };
+    const state = sfxEngineRef.current?.getState();
+    if (state && state.contextState === 'running') return;
+
+    window.addEventListener('pointerdown', unlock, { once: true, passive: true });
+    window.addEventListener('keydown', unlock, { once: true, passive: true });
+    return () => {
+      window.removeEventListener('pointerdown', unlock);
+      window.removeEventListener('keydown', unlock);
+    };
+  }, [sfxEnabled]);
+
   // Initialize SID music controller without autoplaying on load
   useEffect(() => {
     const engine = createSidMusicEngine();
     sidEngineRef.current = engine;
     engine.setMode(pilotMode);
+    engine.setVolume(sidVolume);
     engine.setHidden(document.hidden);
 
     const handleVisibility = () => {
@@ -287,14 +403,18 @@ export default function App() {
       engine.dispose();
       sidEngineRef.current = null;
     };
-    // Intentionally initialize engine once on mount; mode updates in dedicated effect below
+    // Intentionally initialize engine once on mount; mode/volume updates in dedicated effects below
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Sync AUTO vs PILOT tempo/filter shift smoothly into SID engine
+  // Sync AUTO vs PILOT tempo/filter shift and volume smoothly into SID engine
   useEffect(() => {
     sidEngineRef.current?.setMode(pilotMode);
   }, [pilotMode]);
+
+  useEffect(() => {
+    sidEngineRef.current?.setVolume(sidVolume);
+  }, [sidVolume]);
 
   // If a returning visitor previously saved SID: ON, arm playback only on first user gesture
   useEffect(() => {
@@ -325,12 +445,18 @@ export default function App() {
     selectedTrackIdRef.current = selectedTrackId;
   }, [selectedTrackId]);
 
-  // Single lightweight HTMLAudioElement (preload="none", loop=true, gentle volume)
+  useEffect(() => {
+    if (audioRef.current) {
+      audioRef.current.volume = musicPercentToGain(musicVolume);
+    }
+  }, [musicVolume]);
+
+  // Single lightweight HTMLAudioElement (preload="none", loop=true, adjustable volume)
   useEffect(() => {
     const audio = new Audio();
     audio.preload = 'none';
     audio.loop = true;
-    audio.volume = MUSIC_DEFAULT_VOLUME;
+    audio.volume = musicPercentToGain(musicVolume);
     audioRef.current = audio;
 
     const handleVisibility = () => {
@@ -357,6 +483,8 @@ export default function App() {
       audioRef.current = null;
       activeAudioUrlRef.current = '';
     };
+    // Initial volume applied on mount; live slider changes handled by musicVolume effect above
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   // If returning visitor saved Music: ON, unlock only on first user gesture (never autoplay)
@@ -396,6 +524,7 @@ export default function App() {
       const next = !prev;
       if (!next) {
         setPilotMode('auto');
+        sfxEngineRef.current?.silenceThruster();
       }
       try {
         window.localStorage.setItem(FX_STORAGE_KEY, next ? 'on' : 'off');
@@ -404,6 +533,36 @@ export default function App() {
       }
       return next;
     });
+  };
+
+  const handleToggleSfx = () => {
+    setSfxEnabled((prev) => {
+      const next = !prev;
+      sfxEngineRef.current?.setEnabled(next);
+      if (next) {
+        sfxEngineRef.current?.unlockFromGesture();
+      } else {
+        sfxEngineRef.current?.silenceThruster();
+      }
+      try {
+        window.localStorage.setItem(SFX_ENABLED_STORAGE_KEY, next ? 'on' : 'off');
+      } catch {
+        // Ignore storage errors.
+      }
+      return next;
+    });
+  };
+
+  const handleSfxVolumeChange = (nextPercent: number) => {
+    const clamped = clampVolumePercent(nextPercent, SFX_DEFAULT_VOLUME_PERCENT);
+    setSfxVolume(clamped);
+    sfxEngineRef.current?.setVolume(clamped);
+    sfxEngineRef.current?.unlockFromGesture();
+    try {
+      window.localStorage.setItem(SFX_VOLUME_STORAGE_KEY, String(clamped));
+    } catch {
+      // Ignore storage errors.
+    }
   };
 
   const handleToggleSid = () => {
@@ -419,12 +578,24 @@ export default function App() {
     });
   };
 
+  const handleSidVolumeChange = (nextPercent: number) => {
+    const clamped = clampVolumePercent(nextPercent, SID_DEFAULT_VOLUME_PERCENT);
+    setSidVolume(clamped);
+    sidEngineRef.current?.setVolume(clamped);
+    try {
+      window.localStorage.setItem(SID_VOLUME_STORAGE_KEY, String(clamped));
+    } catch {
+      // Ignore storage errors.
+    }
+  };
+
   const handleToggleMusic = () => {
     if (MUSIC_TRACKS.length === 0) return;
     setMusicEnabled((prev) => {
       const next = !prev;
       const audio = audioRef.current;
       if (audio) {
+        audio.volume = musicPercentToGain(musicVolume);
         if (next && !document.hidden) {
           const track =
             MUSIC_TRACKS.find((t) => t.id === selectedTrackIdRef.current) ?? MUSIC_TRACKS[0];
@@ -448,6 +619,19 @@ export default function App() {
     });
   };
 
+  const handleMusicVolumeChange = (nextPercent: number) => {
+    const clamped = clampVolumePercent(nextPercent, MUSIC_DEFAULT_VOLUME_PERCENT);
+    setMusicVolume(clamped);
+    if (audioRef.current) {
+      audioRef.current.volume = musicPercentToGain(clamped);
+    }
+    try {
+      window.localStorage.setItem(MUSIC_VOLUME_STORAGE_KEY, String(clamped));
+    } catch {
+      // Ignore storage errors.
+    }
+  };
+
   const handleSelectTrack = (trackId: string) => {
     const resolvedId = resolveSelectedTrackId(trackId, MUSIC_TRACKS);
     if (!resolvedId) return;
@@ -461,6 +645,7 @@ export default function App() {
     if (audio && musicEnabledRef.current && !document.hidden) {
       const track = MUSIC_TRACKS.find((t) => t.id === resolvedId);
       if (track) {
+        audio.volume = musicPercentToGain(musicVolume);
         activeAudioUrlRef.current = track.url;
         audio.src = track.url;
         audio.currentTime = 0;
@@ -470,8 +655,21 @@ export default function App() {
   };
 
   const handleTogglePilotMode = () => {
-    setPilotMode((prev) => (prev === 'manual' ? 'auto' : 'manual'));
+    setPilotMode((prev) => {
+      const next = prev === 'manual' ? 'auto' : 'manual';
+      if (next === 'auto') {
+        sfxEngineRef.current?.silenceThruster();
+      } else {
+        sfxEngineRef.current?.unlockFromGesture();
+      }
+      return next;
+    });
   };
+
+  const handleAudioStep = useCallback((events: StepEvents, sim: SkirmishState) => {
+    const allowSound = playModeRef.current || sim.mode === 'manual';
+    sfxEngineRef.current?.processStepEvents(events, allowSound);
+  }, []);
 
   useEffect(() => {
     playModeRef.current = playMode;
@@ -499,6 +697,8 @@ export default function App() {
 
   const handleRequestLevel = useCallback((level: number) => {
     const clamped = Math.max(1, Math.min(MAX_DIFFICULTY_LEVEL, level));
+    sfxEngineRef.current?.unlockFromGesture();
+    sfxEngineRef.current?.triggerEvent('waveStarted');
     setSelectedLevel(clamped);
     setLevelRequest((prev) => ({ level: clamped, nonce: (prev?.nonce ?? 0) + 1 }));
   }, []);
@@ -506,6 +706,8 @@ export default function App() {
   const handleEnterPlayMode = useCallback(() => {
     setSelectedIndex(null);
     setManageOpen(false);
+    sfxEngineRef.current?.unlockFromGesture();
+    sfxEngineRef.current?.triggerEvent('waveStarted');
     const startLevel = 1;
     const banner = getWaveBannerInfo(startLevel);
     setSelectedLevel(startLevel);
@@ -584,9 +786,34 @@ export default function App() {
     };
   }, [controlsMenuOpen]);
 
+  useEffect(() => {
+    if (!audioMenuOpen) return;
+    const handleOutside = (event: PointerEvent) => {
+      const node = audioMenuRef.current;
+      if (node && !node.contains(event.target as Node)) {
+        setAudioMenuOpen(false);
+      }
+    };
+    const handleEsc = (event: KeyboardEvent) => {
+      if (event.code === 'Escape') {
+        event.preventDefault();
+        event.stopPropagation();
+        setAudioMenuOpen(false);
+      }
+    };
+    document.addEventListener('pointerdown', handleOutside);
+    window.addEventListener('keydown', handleEsc, true);
+    return () => {
+      document.removeEventListener('pointerdown', handleOutside);
+      window.removeEventListener('keydown', handleEsc, true);
+    };
+  }, [audioMenuOpen]);
+
   const handleExitPlayMode = useCallback(() => {
     touchInputRef.current = createEmptyManualInput();
+    sfxEngineRef.current?.silenceThruster();
     setControlsMenuOpen(false);
+    setAudioMenuOpen(false);
     setPlayMode(false);
     setPilotMode('auto');
     setSelectedLevel(1);
@@ -712,6 +939,7 @@ export default function App() {
         onHudStatsChange={handleHudStatsChange}
         onThrustChargeChange={handleThrustChargeChange}
         onGamepadChange={setGamepadInfo}
+        onAudioStep={handleAudioStep}
       />
 
       <div
@@ -727,12 +955,20 @@ export default function App() {
           pilotMode={pilotMode}
           onTogglePilotMode={handleTogglePilotMode}
           onEnterPlayMode={handleEnterPlayMode}
+          sfxEnabled={sfxEnabled}
+          sfxVolume={sfxVolume}
+          onToggleSfx={handleToggleSfx}
+          onSfxVolumeChange={handleSfxVolumeChange}
           sidEnabled={sidEnabled}
+          sidVolume={sidVolume}
           onToggleSid={handleToggleSid}
+          onSidVolumeChange={handleSidVolumeChange}
           musicTracks={MUSIC_TRACKS}
           musicEnabled={musicEnabled}
+          musicVolume={musicVolume}
           selectedTrackId={selectedTrackId}
           onToggleMusic={handleToggleMusic}
+          onMusicVolumeChange={handleMusicVolumeChange}
           onSelectTrack={handleSelectTrack}
         />
 
@@ -775,7 +1011,7 @@ export default function App() {
             />
           )}
 
-          <div className="relative z-10 flex flex-col sm:flex-row sm:items-start sm:justify-between gap-2 sm:gap-4">
+          <div className="relative z-30 flex flex-col sm:flex-row sm:items-start sm:justify-between gap-2 sm:gap-4">
             <div className="flex items-stretch justify-between gap-2 w-full sm:w-auto">
               <div className="flex flex-col gap-1.5 bg-[#0D1218]/78 border border-[#1E2A38]/85 rounded-lg px-3 py-1.5 sm:px-3.5 sm:py-2.5 flex-1 sm:flex-none">
                 <div className="flex items-center justify-between sm:justify-start gap-3 sm:gap-5 font-mono text-[11px] sm:text-xs tracking-wider">
@@ -864,8 +1100,8 @@ export default function App() {
               </button>
             </div>
 
-            <div className="pointer-events-auto relative flex items-center justify-start sm:justify-end gap-1.5 w-full sm:w-auto flex-nowrap">
-              <div className="flex items-center gap-1.5">
+            <div className="pointer-events-auto relative flex items-center justify-start sm:justify-end gap-1.5 w-full sm:w-auto flex-wrap sm:flex-nowrap">
+              <div className="flex items-center gap-1.5 flex-wrap sm:flex-nowrap">
                 <button
                   type="button"
                   onClick={handleToggleFx}
@@ -883,6 +1119,26 @@ export default function App() {
                     }`}
                   />
                   FX {fxEnabled ? 'ON' : 'OFF'}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleToggleSfx}
+                  aria-pressed={sfxEnabled}
+                  data-testid="play-sfx-toggle"
+                  className={`inline-flex items-center gap-1 px-2 py-1.5 font-mono text-[10px] sm:text-[11px] font-medium rounded-md border transition-colors whitespace-nowrap cursor-pointer ${
+                    sfxEnabled
+                      ? 'text-[#6EE7B7] bg-[#102922]/90 border-[#34D399]/50 hover:border-[#34D399]'
+                      : 'text-[#8FA4BA] bg-[#0D1218]/82 border-[#1E2A38] hover:border-[#334457]'
+                  }`}
+                >
+                  <span
+                    aria-hidden="true"
+                    className={`w-1.5 h-1.5 rounded-full ${
+                      sfxEnabled ? 'bg-[#34D399]' : 'bg-[#4C5F73]'
+                    }`}
+                  />
+                  SFX {sfxEnabled ? 'ON' : 'OFF'}
                 </button>
 
                 <button
@@ -926,13 +1182,198 @@ export default function App() {
                   Music {musicEnabled && MUSIC_TRACKS.length > 0 ? 'ON' : 'OFF'}
                 </button>
 
+                <div ref={audioMenuRef} className="sm:relative">
+                  <button
+                    type="button"
+                    data-testid="play-audio-trigger"
+                    aria-expanded={audioMenuOpen}
+                    aria-haspopup="dialog"
+                    onClick={() => {
+                      setControlsMenuOpen(false);
+                      setAudioMenuOpen((open) => !open);
+                    }}
+                    className={`inline-flex items-center gap-1 px-2 py-1.5 font-mono text-[10px] sm:text-[11px] font-medium rounded-md border transition-colors whitespace-nowrap cursor-pointer ${
+                      audioMenuOpen
+                        ? 'text-[#FDE68A] bg-[#2B2113]/92 border-[#F59E0B]/75'
+                        : 'text-[#E8DFCE] bg-[#16202C]/88 border-[#2E4054] hover:border-[#34D399]/70'
+                    }`}
+                  >
+                    <span
+                      aria-hidden="true"
+                      className={`w-1.5 h-1.5 rounded-full ${
+                        sfxEnabled || sidEnabled || (musicEnabled && MUSIC_TRACKS.length > 0)
+                          ? 'bg-[#34D399]'
+                          : 'bg-[#4C5F73]'
+                      }`}
+                    />
+                    <span>Audio</span>
+                  </button>
+
+                  {audioMenuOpen && (
+                    <div
+                      role="dialog"
+                      aria-label="In-game audio mixer"
+                      data-testid="play-audio-popover"
+                      className="absolute left-0 sm:left-auto sm:right-0 top-full mt-2 w-[min(290px,calc(100vw-1.5rem))] rounded-xl border border-[#2E4054] bg-[#0D1218] p-3 shadow-[0_18px_40px_rgba(0,0,0,0.8)] z-50 flex flex-col gap-2.5"
+                    >
+                      <div className="flex items-center justify-between border-b border-[#1E2A38] pb-1.5">
+                        <span className="font-mono text-[10px] tracking-[0.16em] text-[#8FA4BA]">
+                          AUDIO MIXER
+                        </span>
+                        <span className="font-mono text-[10px] text-[#34D399]">
+                          {sfxEnabled ? 'SFX READY' : 'SFX MUTED'}
+                        </span>
+                      </div>
+
+                      <div className="flex flex-col gap-1">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-mono text-[11px] text-[#E8DFCE]">Sound Effects</span>
+                          <button
+                            type="button"
+                            onClick={handleToggleSfx}
+                            aria-pressed={sfxEnabled}
+                            data-testid="play-sfx-toggle-popover"
+                            className={`px-2 py-0.5 rounded font-mono text-[10px] font-semibold border transition-colors cursor-pointer ${
+                              sfxEnabled
+                                ? 'bg-[#34D399]/20 border-[#34D399]/60 text-[#6EE7B7]'
+                                : 'bg-[#16202C] border-[#2A394C] text-[#8FA4BA]'
+                            }`}
+                          >
+                            {sfxEnabled ? 'ON' : 'OFF'}
+                          </button>
+                        </div>
+                        <label className="flex items-center gap-2">
+                          <input
+                            type="range"
+                            min={0}
+                            max={100}
+                            step={1}
+                            value={sfxVolume}
+                            aria-label="In-game Sound Effects volume"
+                            data-testid="play-sfx-volume"
+                            onChange={(event) => handleSfxVolumeChange(Number(event.target.value))}
+                            className="w-full h-1.5 accent-[#34D399] cursor-pointer"
+                          />
+                          <span
+                            data-testid="play-sfx-volume-value"
+                            className="font-mono text-[10px] text-[#C7D4E2] tabular-nums w-8 text-right shrink-0"
+                          >
+                            {sfxVolume}%
+                          </span>
+                        </label>
+                      </div>
+
+                      <div className="flex flex-col gap-1">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-mono text-[11px] text-[#E8DFCE]">SID Chiptune</span>
+                          <button
+                            type="button"
+                            onClick={handleToggleSid}
+                            aria-pressed={sidEnabled}
+                            className={`px-2 py-0.5 rounded font-mono text-[10px] font-semibold border transition-colors cursor-pointer ${
+                              sidEnabled
+                                ? 'bg-[#38BDF8]/20 border-[#38BDF8]/60 text-[#7DD3FC]'
+                                : 'bg-[#16202C] border-[#2A394C] text-[#8FA4BA]'
+                            }`}
+                          >
+                            {sidEnabled ? 'ON' : 'OFF'}
+                          </button>
+                        </div>
+                        <label className="flex items-center gap-2">
+                          <input
+                            type="range"
+                            min={0}
+                            max={100}
+                            step={1}
+                            value={sidVolume}
+                            aria-label="In-game SID Chiptune volume"
+                            data-testid="play-sid-volume"
+                            onChange={(event) => handleSidVolumeChange(Number(event.target.value))}
+                            className="w-full h-1.5 accent-[#38BDF8] cursor-pointer"
+                          />
+                          <span
+                            data-testid="play-sid-volume-value"
+                            className="font-mono text-[10px] text-[#C7D4E2] tabular-nums w-8 text-right shrink-0"
+                          >
+                            {sidVolume}%
+                          </span>
+                        </label>
+                      </div>
+
+                      <div className="flex flex-col gap-1.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-mono text-[11px] text-[#E8DFCE]">MP3 Soundtrack</span>
+                          <button
+                            type="button"
+                            onClick={handleToggleMusic}
+                            disabled={MUSIC_TRACKS.length === 0}
+                            aria-pressed={musicEnabled && MUSIC_TRACKS.length > 0}
+                            className={`px-2 py-0.5 rounded font-mono text-[10px] font-semibold border transition-colors ${
+                              MUSIC_TRACKS.length === 0
+                                ? 'bg-[#111820] border-[#1E2A38] text-[#5C7084] cursor-not-allowed'
+                                : musicEnabled
+                                ? 'bg-[#F59E0B]/20 border-[#F59E0B]/60 text-[#FDE68A] cursor-pointer'
+                                : 'bg-[#16202C] border-[#2A394C] text-[#8FA4BA] cursor-pointer'
+                            }`}
+                          >
+                            {musicEnabled && MUSIC_TRACKS.length > 0 ? 'ON' : 'OFF'}
+                          </button>
+                        </div>
+                        <label className="flex items-center gap-2">
+                          <input
+                            type="range"
+                            min={0}
+                            max={100}
+                            step={1}
+                            value={musicVolume}
+                            disabled={MUSIC_TRACKS.length === 0}
+                            aria-label="In-game MP3 Soundtrack volume"
+                            data-testid="play-music-volume"
+                            onChange={(event) => handleMusicVolumeChange(Number(event.target.value))}
+                            className={`w-full h-1.5 accent-[#FBBF24] ${
+                              MUSIC_TRACKS.length > 0 ? 'cursor-pointer' : 'cursor-not-allowed opacity-50'
+                            }`}
+                          />
+                          <span
+                            data-testid="play-music-volume-value"
+                            className="font-mono text-[10px] text-[#C7D4E2] tabular-nums w-8 text-right shrink-0"
+                          >
+                            {musicVolume}%
+                          </span>
+                        </label>
+                        {MUSIC_TRACKS.length > 0 && (
+                          <select
+                            aria-label="Select in-game MP3 track"
+                            data-testid="play-music-select"
+                            value={selectedTrackId}
+                            onChange={(event) => {
+                              handleSelectTrack(event.target.value);
+                              event.currentTarget.blur();
+                            }}
+                            className="w-full px-2 py-1.5 font-mono text-[10px] rounded-md border border-[#243040] bg-[#0D1218] text-[#C7D4E2] cursor-pointer"
+                          >
+                            {MUSIC_TRACKS.map((track) => (
+                              <option key={track.id} value={track.id} className="bg-[#0D1218] text-[#F2F6FA]">
+                                {track.label}
+                              </option>
+                            ))}
+                          </select>
+                        )}
+                      </div>
+                    </div>
+                  )}
+                </div>
+
                 <div ref={controlsMenuRef} className="sm:relative">
                   <button
                     type="button"
                     data-testid="controls-menu-trigger"
                     aria-expanded={controlsMenuOpen}
                     aria-haspopup="menu"
-                    onClick={() => setControlsMenuOpen((open) => !open)}
+                    onClick={() => {
+                      setAudioMenuOpen(false);
+                      setControlsMenuOpen((open) => !open);
+                    }}
                     className={`inline-flex items-center gap-1 px-2 py-1.5 font-mono text-[10px] sm:text-[11px] font-medium rounded-md border transition-colors whitespace-nowrap cursor-pointer ${
                       controlsMenuOpen
                         ? 'text-[#FDE68A] bg-[#2B2113]/92 border-[#F59E0B]/75'
@@ -952,7 +1393,7 @@ export default function App() {
                     <div
                       role="menu"
                       data-testid="controls-menu-popover"
-                      className="absolute left-0 sm:left-auto sm:right-0 top-full mt-2 w-[min(264px,calc(100vw-1.5rem))] rounded-xl border border-[#2E4054] bg-[#0D1218]/96 p-2 shadow-[0_18px_40px_rgba(0,0,0,0.65)] z-50"
+                      className="absolute left-0 sm:left-auto sm:right-0 top-full mt-2 w-[min(264px,calc(100vw-1.5rem))] rounded-xl border border-[#2E4054] bg-[#0D1218] p-2 shadow-[0_18px_40px_rgba(0,0,0,0.8)] z-50"
                     >
                       <div className="px-2 pt-1 pb-1.5 flex items-center justify-between border-b border-[#1E2A38]">
                         <span className="font-mono text-[10px] tracking-[0.16em] text-[#8FA4BA]">

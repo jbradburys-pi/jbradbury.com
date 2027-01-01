@@ -22,6 +22,7 @@ import {
   type Projectile,
   type SkirmishState,
   type Spark,
+  type StepEvents,
   type WavePhase,
   type WireframeShard,
 } from '../utils/skirmishEngine';
@@ -75,6 +76,7 @@ interface SkirmishCanvasProps {
   onHudStatsChange?: (stats: ArcadeHudStats) => void;
   onThrustChargeChange?: (charge: number) => void;
   onGamepadChange?: (info: GamepadStatusInfo) => void;
+  onAudioStep?: (events: StepEvents, sim: SkirmishState) => void;
 }
 
 const PALETTE = {
@@ -681,6 +683,7 @@ export function SkirmishCanvas({
   onHudStatsChange,
   onThrustChargeChange,
   onGamepadChange,
+  onAudioStep,
 }: SkirmishCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const stateRef = useRef<SkirmishState | null>(null);
@@ -692,6 +695,7 @@ export function SkirmishCanvas({
   const hudStatsCallbackRef = useRef(onHudStatsChange);
   const thrustChargeCallbackRef = useRef(onThrustChargeChange);
   const gamepadCallbackRef = useRef(onGamepadChange);
+  const audioStepCallbackRef = useRef(onAudioStep);
   const playModeRef = useRef<boolean>(playMode);
   const hapticsEnabledRef = useRef<boolean>(hapticsEnabled);
   const initialBestScoreRef = useRef<number>(initialBestScore);
@@ -731,6 +735,10 @@ export function SkirmishCanvas({
   useEffect(() => {
     gamepadCallbackRef.current = onGamepadChange;
   }, [onGamepadChange]);
+
+  useEffect(() => {
+    audioStepCallbackRef.current = onAudioStep;
+  }, [onAudioStep]);
 
   useEffect(() => {
     if (typeof window === 'undefined' || typeof navigator === 'undefined') return;
@@ -1054,6 +1062,7 @@ export function SkirmishCanvas({
             shipScreenPosRef.current.x = sim.player.x;
             shipScreenPosRef.current.y = sim.player.y;
           }
+          audioStepCallbackRef.current?.(stepEvents, sim);
           maybeVibrate(activePad);
           reportModeIfChanged(sim.mode);
           reportHudIfChanged(sim);

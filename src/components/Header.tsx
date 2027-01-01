@@ -11,12 +11,20 @@ interface HeaderProps {
   pilotMode: PilotMode;
   onTogglePilotMode: () => void;
   onEnterPlayMode: () => void;
+  sfxEnabled: boolean;
+  sfxVolume: number;
+  onToggleSfx: () => void;
+  onSfxVolumeChange: (volume: number) => void;
   sidEnabled: boolean;
+  sidVolume: number;
   onToggleSid: () => void;
+  onSidVolumeChange: (volume: number) => void;
   musicTracks: MusicTrack[];
   musicEnabled: boolean;
+  musicVolume: number;
   selectedTrackId: string;
   onToggleMusic: () => void;
+  onMusicVolumeChange: (volume: number) => void;
   onSelectTrack: (trackId: string) => void;
 }
 
@@ -33,12 +41,20 @@ export function Header({
   pilotMode,
   onTogglePilotMode,
   onEnterPlayMode,
+  sfxEnabled,
+  sfxVolume,
+  onToggleSfx,
+  onSfxVolumeChange,
   sidEnabled,
+  sidVolume,
   onToggleSid,
+  onSidVolumeChange,
   musicTracks,
   musicEnabled,
+  musicVolume,
   selectedTrackId,
   onToggleMusic,
+  onMusicVolumeChange,
   onSelectTrack,
 }: HeaderProps) {
   const [menuOpen, setMenuOpen] = useState(false);
@@ -51,7 +67,8 @@ export function Header({
     fxEnabled,
     sidEnabled,
     musicEnabled,
-    hasTracks
+    hasTracks,
+    sfxEnabled
   );
 
   useEffect(() => {
@@ -137,7 +154,7 @@ export function Header({
                 role="dialog"
                 aria-label="Audio, FX, and catalog settings"
                 data-testid="audio-fx-popover"
-                className="absolute right-0 top-[calc(100%+10px)] w-80 rounded-xl bg-[#111922] border border-[#2A394C] shadow-2xl p-4 flex flex-col gap-3 z-50"
+                className="absolute right-0 top-[calc(100%+10px)] w-[336px] rounded-xl bg-[#111922] border border-[#2A394C] shadow-2xl p-4 flex flex-col gap-3 z-50"
               >
                 <div className="flex items-center justify-between border-b border-[#1E2A38] pb-2.5">
                   <span className="font-mono text-[11px] uppercase tracking-[0.14em] text-[#8FA4BA]">
@@ -188,31 +205,100 @@ export function Header({
                   </button>
                 </div>
 
-                <div className="flex flex-col gap-2 pt-1 border-t border-[#1E2A38]">
-                  <button
-                    type="button"
-                    onClick={onToggleSid}
-                    aria-pressed={sidEnabled}
-                    data-testid="sid-toggle"
-                    className={`inline-flex items-center justify-between px-3 py-2 font-mono text-[11px] font-medium rounded-lg border transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F59E0B] ${
-                      sidEnabled
-                        ? 'text-[#7DD3FC] bg-[#38BDF8]/10 border-[#38BDF8]/50'
-                        : 'text-[#8FA4BA] bg-[#0D1218] border-[#1E2A38] hover:border-[#334457] hover:text-[#C7D4E2]'
-                    }`}
-                  >
-                    <span className="inline-flex items-center gap-2">
-                      <span
-                        aria-hidden="true"
-                        className={`w-1.5 h-1.5 rounded-full ${
-                          sidEnabled ? 'bg-[#38BDF8]' : 'bg-[#4C5F73]'
-                        }`}
+                <div className="flex flex-col gap-2.5 pt-2 border-t border-[#1E2A38]">
+                  <div className="flex flex-col gap-1.5">
+                    <button
+                      type="button"
+                      onClick={onToggleSfx}
+                      aria-pressed={sfxEnabled}
+                      data-testid="sfx-toggle"
+                      className={`inline-flex items-center justify-between px-3 py-2 font-mono text-[11px] font-medium rounded-lg border transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F59E0B] ${
+                        sfxEnabled
+                          ? 'text-[#6EE7B7] bg-[#34D399]/10 border-[#34D399]/50'
+                          : 'text-[#8FA4BA] bg-[#0D1218] border-[#1E2A38] hover:border-[#334457] hover:text-[#C7D4E2]'
+                      }`}
+                    >
+                      <span className="inline-flex items-center gap-2">
+                        <span
+                          aria-hidden="true"
+                          className={`w-1.5 h-1.5 rounded-full ${
+                            sfxEnabled ? 'bg-[#34D399]' : 'bg-[#4C5F73]'
+                          }`}
+                        />
+                        Sound Effects
+                      </span>
+                      <span className={sfxEnabled ? 'text-[#34D399]' : 'text-[#6E8297]'}>
+                        {sfxEnabled ? 'ON' : 'OFF'}
+                      </span>
+                    </button>
+                    <label className="flex items-center gap-2.5 px-1">
+                      <span className="font-mono text-[10px] text-[#8FA4BA] w-10 shrink-0">VOL</span>
+                      <input
+                        type="range"
+                        min={0}
+                        max={100}
+                        step={1}
+                        value={sfxVolume}
+                        aria-label="Sound Effects volume"
+                        data-testid="sfx-volume"
+                        onChange={(event) => onSfxVolumeChange(Number(event.target.value))}
+                        className="w-full h-1.5 accent-[#34D399] cursor-pointer"
                       />
-                      SID Chiptune
-                    </span>
-                    <span className={sidEnabled ? 'text-[#38BDF8]' : 'text-[#6E8297]'}>
-                      {sidEnabled ? 'ON' : 'OFF'}
-                    </span>
-                  </button>
+                      <span
+                        data-testid="sfx-volume-value"
+                        className="font-mono text-[10px] text-[#C7D4E2] tabular-nums w-8 text-right shrink-0"
+                      >
+                        {sfxVolume}%
+                      </span>
+                    </label>
+                  </div>
+
+                  <div className="flex flex-col gap-1.5">
+                    <button
+                      type="button"
+                      onClick={onToggleSid}
+                      aria-pressed={sidEnabled}
+                      data-testid="sid-toggle"
+                      className={`inline-flex items-center justify-between px-3 py-2 font-mono text-[11px] font-medium rounded-lg border transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F59E0B] ${
+                        sidEnabled
+                          ? 'text-[#7DD3FC] bg-[#38BDF8]/10 border-[#38BDF8]/50'
+                          : 'text-[#8FA4BA] bg-[#0D1218] border-[#1E2A38] hover:border-[#334457] hover:text-[#C7D4E2]'
+                      }`}
+                    >
+                      <span className="inline-flex items-center gap-2">
+                        <span
+                          aria-hidden="true"
+                          className={`w-1.5 h-1.5 rounded-full ${
+                            sidEnabled ? 'bg-[#38BDF8]' : 'bg-[#4C5F73]'
+                          }`}
+                        />
+                        SID Chiptune
+                      </span>
+                      <span className={sidEnabled ? 'text-[#38BDF8]' : 'text-[#6E8297]'}>
+                        {sidEnabled ? 'ON' : 'OFF'}
+                      </span>
+                    </button>
+                    <label className="flex items-center gap-2.5 px-1">
+                      <span className="font-mono text-[10px] text-[#8FA4BA] w-10 shrink-0">VOL</span>
+                      <input
+                        type="range"
+                        min={0}
+                        max={100}
+                        step={1}
+                        value={sidVolume}
+                        aria-label="SID Chiptune volume"
+                        data-testid="sid-volume"
+                        onChange={(event) => onSidVolumeChange(Number(event.target.value))}
+                        className="w-full h-1.5 accent-[#38BDF8] cursor-pointer"
+                      />
+                      <span
+                        data-testid="sid-volume-value"
+                        className="font-mono text-[10px] text-[#C7D4E2] tabular-nums w-8 text-right shrink-0"
+                      >
+                        {sidVolume}%
+                      </span>
+                    </label>
+                  </div>
 
                   <div className="flex flex-col gap-1.5">
                     <button
@@ -242,6 +328,30 @@ export function Header({
                         {musicEnabled && hasTracks ? 'ON' : 'OFF'}
                       </span>
                     </button>
+
+                    <label className="flex items-center gap-2.5 px-1">
+                      <span className="font-mono text-[10px] text-[#8FA4BA] w-10 shrink-0">VOL</span>
+                      <input
+                        type="range"
+                        min={0}
+                        max={100}
+                        step={1}
+                        value={musicVolume}
+                        disabled={!hasTracks}
+                        aria-label="MP3 Soundtrack volume"
+                        data-testid="music-volume"
+                        onChange={(event) => onMusicVolumeChange(Number(event.target.value))}
+                        className={`w-full h-1.5 accent-[#FBBF24] ${
+                          hasTracks ? 'cursor-pointer' : 'cursor-not-allowed opacity-50'
+                        }`}
+                      />
+                      <span
+                        data-testid="music-volume-value"
+                        className="font-mono text-[10px] text-[#C7D4E2] tabular-nums w-8 text-right shrink-0"
+                      >
+                        {musicVolume}%
+                      </span>
+                    </label>
 
                     <label htmlFor="header-music-select" className="sr-only">
                       Select MP3 music track
@@ -374,17 +484,68 @@ export function Header({
                 </button>
               )}
 
-              <button
-                type="button"
-                onClick={onToggleSid}
-                aria-pressed={sidEnabled}
-                className="min-h-[44px] inline-flex items-center justify-between text-sm font-mono text-[#C7D4E2] hover:text-[#F2F6FA] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F59E0B] rounded"
-              >
-                <span>SID Music</span>
-                <span className={sidEnabled ? 'text-[#38BDF8]' : 'text-[#8FA4BA]'}>
-                  {sidEnabled ? 'ON' : 'OFF'}
-                </span>
-              </button>
+              <div className="py-1 flex flex-col gap-1.5">
+                <button
+                  type="button"
+                  onClick={onToggleSfx}
+                  aria-pressed={sfxEnabled}
+                  data-testid="sfx-toggle-mobile"
+                  className="min-h-[44px] inline-flex items-center justify-between text-sm font-mono text-[#C7D4E2] hover:text-[#F2F6FA] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F59E0B] rounded"
+                >
+                  <span>Sound Effects</span>
+                  <span className={sfxEnabled ? 'text-[#34D399]' : 'text-[#8FA4BA]'}>
+                    {sfxEnabled ? 'ON' : 'OFF'}
+                  </span>
+                </button>
+                <label className="min-h-[36px] flex items-center gap-3">
+                  <span className="font-mono text-[11px] text-[#8FA4BA] w-14 shrink-0">SFX VOL</span>
+                  <input
+                    type="range"
+                    min={0}
+                    max={100}
+                    step={1}
+                    value={sfxVolume}
+                    aria-label="Sound Effects volume (mobile)"
+                    data-testid="sfx-volume-mobile"
+                    onChange={(event) => onSfxVolumeChange(Number(event.target.value))}
+                    className="w-full h-2 accent-[#34D399] cursor-pointer"
+                  />
+                  <span className="font-mono text-xs text-[#C7D4E2] tabular-nums w-10 text-right shrink-0">
+                    {sfxVolume}%
+                  </span>
+                </label>
+              </div>
+
+              <div className="py-1 flex flex-col gap-1.5">
+                <button
+                  type="button"
+                  onClick={onToggleSid}
+                  aria-pressed={sidEnabled}
+                  className="min-h-[44px] inline-flex items-center justify-between text-sm font-mono text-[#C7D4E2] hover:text-[#F2F6FA] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F59E0B] rounded"
+                >
+                  <span>SID Chiptune</span>
+                  <span className={sidEnabled ? 'text-[#38BDF8]' : 'text-[#8FA4BA]'}>
+                    {sidEnabled ? 'ON' : 'OFF'}
+                  </span>
+                </button>
+                <label className="min-h-[36px] flex items-center gap-3">
+                  <span className="font-mono text-[11px] text-[#8FA4BA] w-14 shrink-0">SID VOL</span>
+                  <input
+                    type="range"
+                    min={0}
+                    max={100}
+                    step={1}
+                    value={sidVolume}
+                    aria-label="SID Chiptune volume (mobile)"
+                    data-testid="sid-volume-mobile"
+                    onChange={(event) => onSidVolumeChange(Number(event.target.value))}
+                    className="w-full h-2 accent-[#38BDF8] cursor-pointer"
+                  />
+                  <span className="font-mono text-xs text-[#C7D4E2] tabular-nums w-10 text-right shrink-0">
+                    {sidVolume}%
+                  </span>
+                </label>
+              </div>
 
               <div className="py-1 flex flex-col gap-2">
                 <button
@@ -403,6 +564,26 @@ export function Header({
                     {musicEnabled && hasTracks ? 'ON' : 'OFF'}
                   </span>
                 </button>
+                <label className="min-h-[36px] flex items-center gap-3">
+                  <span className="font-mono text-[11px] text-[#8FA4BA] w-14 shrink-0">MP3 VOL</span>
+                  <input
+                    type="range"
+                    min={0}
+                    max={100}
+                    step={1}
+                    value={musicVolume}
+                    disabled={!hasTracks}
+                    aria-label="MP3 Soundtrack volume (mobile)"
+                    data-testid="music-volume-mobile"
+                    onChange={(event) => onMusicVolumeChange(Number(event.target.value))}
+                    className={`w-full h-2 accent-[#FBBF24] ${
+                      hasTracks ? 'cursor-pointer' : 'cursor-not-allowed opacity-50'
+                    }`}
+                  />
+                  <span className="font-mono text-xs text-[#C7D4E2] tabular-nums w-10 text-right shrink-0">
+                    {musicVolume}%
+                  </span>
+                </label>
                 <select
                   aria-label="Select MP3 music track (mobile)"
                   data-testid="music-select-mobile"

@@ -1,6 +1,24 @@
 export const MUSIC_ENABLED_STORAGE_KEY = 'jbradbury_mp3_music_enabled_v1';
 export const MUSIC_TRACK_STORAGE_KEY = 'jbradbury_mp3_music_track_v1';
+export const MUSIC_VOLUME_STORAGE_KEY = 'jbradbury_mp3_music_volume_v1';
 export const MUSIC_DEFAULT_VOLUME = 0.24;
+export const MUSIC_DEFAULT_VOLUME_PERCENT = 50;
+export const MUSIC_MAX_VOLUME = 0.6;
+
+export function musicPercentToGain(percent: number): number {
+  const num = Number(percent);
+  const clamped = Number.isFinite(num)
+    ? Math.max(0, Math.min(100, Math.round(num)))
+    : MUSIC_DEFAULT_VOLUME_PERCENT;
+  if (clamped <= 0) return 0;
+  // Linear below 50% (preserving 50% -> 0.24 default) and smooth climb to 0.60 at 100%
+  if (clamped <= MUSIC_DEFAULT_VOLUME_PERCENT) {
+    return (clamped / MUSIC_DEFAULT_VOLUME_PERCENT) * MUSIC_DEFAULT_VOLUME;
+  }
+  const extraRatio =
+    (clamped - MUSIC_DEFAULT_VOLUME_PERCENT) / (100 - MUSIC_DEFAULT_VOLUME_PERCENT);
+  return MUSIC_DEFAULT_VOLUME + extraRatio * (MUSIC_MAX_VOLUME - MUSIC_DEFAULT_VOLUME);
+}
 
 export interface MusicTrack {
   id: string;

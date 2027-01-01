@@ -1,10 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  SID_DEFAULT_VOLUME_PERCENT,
   SID_PROFILES,
+  createSidMusicEngine,
   getPatternStep,
   midiToFreq,
   readStoredSidPreference,
+  sidPercentToGain,
   stepTempoRamp,
 } from './sidMusic.js';
 
@@ -29,6 +32,20 @@ test('AUTO and PILOT profiles stay within gentle gain and requested BPM ranges',
   assert.ok(SID_PROFILES.manual.filterCutoff > SID_PROFILES.auto.filterCutoff);
   assert.ok(SID_PROFILES.auto.masterGain >= 0.1 && SID_PROFILES.auto.masterGain <= 0.18);
   assert.ok(SID_PROFILES.manual.masterGain >= 0.1 && SID_PROFILES.manual.masterGain <= 0.18);
+});
+
+test('sidPercentToGain and SID engine volume clamp cleanly to 0..100', () => {
+  assert.equal(sidPercentToGain(0.14, 0), 0.0001);
+  assert.ok(Math.abs(sidPercentToGain(0.14, SID_DEFAULT_VOLUME_PERCENT) - 0.14) < 1e-6);
+  assert.ok(sidPercentToGain(0.14, 100) > 0.14);
+
+  const engine = createSidMusicEngine();
+  assert.equal(engine.getState().volumePercent, SID_DEFAULT_VOLUME_PERCENT);
+  engine.setVolume(140);
+  assert.equal(engine.getState().volumePercent, 100);
+  engine.setVolume(-10);
+  assert.equal(engine.getState().volumePercent, 0);
+  engine.dispose();
 });
 
 test('stepTempoRamp smoothly accelerates into PILOT and eases back to AUTO', () => {

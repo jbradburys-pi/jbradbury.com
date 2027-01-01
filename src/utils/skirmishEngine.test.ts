@@ -7,6 +7,7 @@ import {
   WEAPON_SETTINGS,
   clampDt,
   createEmptyManualInput,
+  createEmptyStepEvents,
   createInitialSkirmishState,
   exitPlaySession,
   getArchetypeTelegraphRange,
@@ -742,12 +743,7 @@ test('analog twin-stick thrust, aim, gyro steering, auto-fire, and step events w
   state.player.angle = -Math.PI * 0.5;
   state.player.fireCooldown = 0;
 
-  const events = {
-    playerFired: false,
-    enemyHit: false,
-    enemyDestroyed: false,
-    asteroidBounce: false,
-  };
+  const events = createEmptyStepEvents();
 
   // Twin-stick: move right at half strength while aiming straight down and auto-firing
   const stickInput = {
@@ -790,6 +786,101 @@ test('analog twin-stick thrust, aim, gyro steering, auto-fire, and step events w
   assert.ok(state.projectiles.some((p) => p.owner === 'player'));
 });
 
+test('stepSkirmishState emits detailed audio StepEvents for weapons, aliens, hazards, pickups, and waves', () => {
+  const rng = createSeededRng(808);
+  const state = createInitialSkirmishState(1200, 800, rng);
+  startPlaySession(state, 0, rng, 1);
+  state.asteroids = [];
+  state.drones = [];
+  state.waveQueue = ['scout'];
+  state.waveSpawnTimer = 99;
+  state.projectiles = [];
 
+  // 1) Thrust + spread firing
+  state.player.weapon = 'spread';
+  state.player.weaponTimer = 20;
+  state.player.fireCooldown = 0;
+  const fireEvents = createEmptyStepEvents();
+  stepSkirmishState(
+    state,
+    0.04,
+    rng,
+    { ...createEmptyManualInput(), thrust: true, fire: true },
+    fireEvents
+  );
+  assert.equal(fireEvents.playerFired, true);
+  assert.equal(fireEvents.playerWeapon, 'spread');
+  assert.equal(fireEvents.playerThrusting, true);
+  assert.ok(fireEvents.playerThrustCharge > 0);
 
+  // 2) Braking
+  const brakeEvents = createEmptyStepEvents();
+  stepSkirmishState(
+    state,
+    0.04,
+    rng,
+    { ...createEmptyManualInput(), brake: true },
+    brakeEvents
+  );
+  assert.equal(brakeEvents.playerBraking, true);
 
+  // 3) Drone firing archetype event
+  spawnArchetypeDrone(state, 'dreadnought', rng);
+  const dread = state.drones[0];
+  dread.phase = 'skirmish';
+  dread.x = 600;
+  dread.y = 200;
+  dread.skirmishTelegraph = 0.01;
+  dread.skirmishTelegraphMax = 0.88;
+  const droneFireEvents = createEmptyStepEvents();
+  stepSkirmishState(state, 0.04, rng, createEmptyManualInput(), droneFireEvents);
+  assert.equal(droneFireEvents.droneFired, true);
+  assert.equal(droneFireEvents.droneArchetype, 'dreadnought');
+
+  // 4) Heavy enemy explosion + waveCleared event
+  state.waveQueue = [];
+  dread.hp = 1;
+  dread.vx = 0;
+  dread.vy = 0;
+  state.projectiles = [
+    {
+      id: state.nextId++,
+      owner: 'player',
+      x: dread.x,
+      y: dread.y,
+      vx: 0,
+      vy: 0,
+      life: 1,
+      maxLife: 1,
+      accent: 'amber',
+      damage: 2,
+    },
+  ];
+  const destroyEvents = createEmptyStepEvents();
+  stepSkirmishState(state, 0.04, rng, createEmptyManualInput(), destroyEvents);
+  assert.equal(destroyEvents.enemyDestroyed, true);
+  assert.equal(destroyEvents.destroyedHeavy, true);
+  assert.equal(destroyEvents.waveCleared, true);
+
+  // 5) Power-up collection
+  const drop = spawnPowerDrop(state, state.player.x, state.player.y, rng);
+  const pickupEvents = createEmptyStepEvents();
+  stepSkirmishState(
+    state,
+    0.04,
+    rng,
+    { ...createEmptyManualInput(), thrust: true },
+    pickupEvents
+  );
+  assert.equal(pickupEvents.powerUpCollected, true);
+  assert.equal(state.player.weapon, drop.weapon);
+
+  // 6) Final wave sectorCleared event
+  selectPlayLevel(state, MAX_DIFFICULTY_LEVEL, rng);
+  state.waveQueue = [];
+  state.drones = [];
+  state.asteroids = [];
+  const sectorEvents = createEmptyStepEvents();
+  stepSkirmishState(state, 0.03, rng, createEmptyManualInput(), sectorEvents);
+  assert.equal(sectorEvents.sectorCleared, true);
+});

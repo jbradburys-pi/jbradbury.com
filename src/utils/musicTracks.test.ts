@@ -2,9 +2,12 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   MUSIC_DEFAULT_VOLUME,
+  MUSIC_DEFAULT_VOLUME_PERCENT,
+  MUSIC_MAX_VOLUME,
   buildTracksFromGlob,
   getTrackIdFromPath,
   getTrackLabelFromPath,
+  musicPercentToGain,
   readStoredMusicEnabled,
   resolveSelectedTrackId,
 } from './musicTracks';
@@ -51,4 +54,11 @@ test('resolveSelectedTrackId keeps valid saved track and falls back cleanly othe
   assert.equal(resolveSelectedTrackId(null, tracks), 'Cyber Runner.mp3');
   assert.equal(resolveSelectedTrackId('Cyber Runner.mp3', []), '');
   assert.ok(MUSIC_DEFAULT_VOLUME > 0 && MUSIC_DEFAULT_VOLUME <= 0.35);
+});
+
+test('musicPercentToGain maps 0%, default 50%, and 100% cleanly', () => {
+  assert.equal(musicPercentToGain(0), 0);
+  assert.equal(musicPercentToGain(MUSIC_DEFAULT_VOLUME_PERCENT), MUSIC_DEFAULT_VOLUME);
+  assert.equal(musicPercentToGain(100), MUSIC_MAX_VOLUME);
+  assert.ok(musicPercentToGain(25) > 0 && musicPercentToGain(25) < MUSIC_DEFAULT_VOLUME);
 });

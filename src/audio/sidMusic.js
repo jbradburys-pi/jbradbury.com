@@ -1,4 +1,6 @@
 export const SID_STORAGE_KEY = 'jbradbury_sid_music_v1';
+export const SID_VOLUME_STORAGE_KEY = 'jbradbury_sid_volume_v1';
+export const SID_DEFAULT_VOLUME_PERCENT = 70;
 
 export const SID_PROFILES = {
   auto: {
@@ -78,6 +80,20 @@ const MANUAL_BASS_PATTERN = new Map([
  */
 export function readStoredSidPreference(stored) {
   return stored === 'on';
+}
+
+/**
+ * Scales SID master gain cleanly by a 0..100 user volume percentage.
+ * 70% maps closely to the baseline profile masterGain; 100% offers gentle extra headroom.
+ * @param {number} baseMasterGain
+ * @param {number} volumePercent
+ * @returns {number}
+ */
+export function sidPercentToGain(baseMasterGain, volumePercent) {
+  const num = Number(volumePercent);
+  const clamped = Number.isFinite(num) ? Math.max(0, Math.min(100, Math.round(num))) : SID_DEFAULT_VOLUME_PERCENT;
+  if (clamped <= 0) return 0.0001;
+  return baseMasterGain * ((clamped / SID_DEFAULT_VOLUME_PERCENT) * 1.0);
 }
 
 /**
@@ -174,6 +190,7 @@ export function createSidMusicEngine() {
   let noiseBuffer = null;
 
   let enabled = false;
+  let volumePercent = SID_DEFAULT_VOLUME_PERCENT;
   let suspendedByHidden = false;
   /** @type {'auto' | 'manual'} */
   let mode = 'auto';
@@ -230,7 +247,11 @@ export function createSidMusicEngine() {
     leadFilter.Q.setTargetAtTime(profile.filterQ, now, tc);
     bassFilter.frequency.setTargetAtTime(profile.bassCutoff, now, tc);
     if (enabled && !suspendedByHidden) {
-      masterGain.gain.setTargetAtTime(profile.masterGain, now, instant ? 0.04 : 0.25);
+      masterGain.gain.setTargetAtTime(
+        sidPercentToGain(profile.masterGain, volumePercent),
+        now,
+        instant ? 0.04 : 0.25
+      );
     }
   }
 
@@ -467,9 +488,24 @@ export function createSidMusicEngine() {
       }
     },
 
+    setVolume(nextPercent) {
+      const num = Number(nextPercent);
+      volumePercent = Number.isFinite(num)
+        ? Math.max(0, Math.min(100, Math.round(num)))
+        : SID_DEFAULT_VOLUME_PERCENT;
+      if (ctx && masterGain && enabled && !suspendedByHidden) {
+        masterGain.gain.setTargetAtTime(
+          sidPercentToGain(SID_PROFILES[mode].masterGain, volumePercent),
+          ctx.currentTime,
+          0.03
+        );
+      }
+    },
+
     getState() {
       return {
         enabled,
+        volumePercent,
         mode,
         currentBpm,
         hidden: suspendedByHidden,
