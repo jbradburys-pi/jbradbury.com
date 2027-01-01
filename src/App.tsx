@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AboutFooter } from './components/AboutFooter';
+import { AiSection } from './components/AiSection';
 import { AppDetailModal } from './components/AppDetailModal';
 import { AppsSection } from './components/AppsSection';
 import { Header } from './components/Header';
 import { Hero } from './components/Hero';
-import { HostingDrawer } from './components/HostingDrawer';
 import { ManageAppsModal } from './components/ManageAppsModal';
 import { MobileControlsOverlay } from './components/MobileControlsOverlay';
 import { SkirmishCanvas, type ArcadeHudStats, type LevelRequest } from './components/SkirmishCanvas';
@@ -743,10 +743,7 @@ export default function App() {
           />
         </main>
 
-        <HostingDrawer
-          onExportAppsJs={handleExportAppsJs}
-          onOpenManage={openManageList}
-        />
+        <AiSection />
         <AboutFooter />
       </div>
 
