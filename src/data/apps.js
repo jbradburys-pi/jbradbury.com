@@ -29,6 +29,22 @@ export const apps = [
     description: "A crisp 16-bit winter arcade momentum platformer starring a blue supersonic hedgehog in a crimson Santa hat across three snowy zones.",
     link: "https://frostpine-dash.ai.studio",
   },
+  {
+    name: "Skirmish Space Arcade",
+    category: "Arcade & Physics",
+    status: "Published",
+    tags: ["HTML5", "2D", "Vector Thrust", "Dogfights"],
+    description: "A sleek HTML5 2D vector-thrust space combat game featuring intense dogfights, distinct enemy archetypes, and smooth arcade action.",
+    link: "https://skirmish-space-arcade.ai.studio",
+  },
+  {
+    name: "SKIRMISH: Cavern Thrust",
+    category: "Arcade & Physics",
+    status: "Published",
+    tags: ["Vector-Pixel", "Level Editor", "Gamepad", "Touch"],
+    description: "A retro vector-pixel Thrust cavern arcade game with 10+ levels, custom level editor, virtual coin continues, save/resume, 3-initial leaderboard, and touch/gamepad/keyboard controls.",
+    link: "https://skirmish-cavern-thrust.ai.studio",
+  },
 
   // --- Watercolour & Winter Games ---
   {
@@ -86,7 +102,7 @@ export const apps = [
     category: "Arcade & Physics",
     status: "Prototype",
     tags: ["Pixel Art", "Puzzle-Action", "Xbox Controller"],
-    description: "High-DPI pixel-art 2D puzzle-action game inspired by Lemmings where you fly a tiny jetpack lemming to drop role crates for miniature walkers. Built for Xbox One controller and keyboard at 60 FPS.",
+    description: "High-DPI 2D puzzle-action game where you fly a tiny jetpack lemming to drop role crates for miniature walkers. Built for Xbox One controller and keyboard play at 60 FPS.",
     link: "https://aistudio.google.com/apps/7938e4a4-0da8-48c9-92e1-74a2d52a8446?showPreview=true&showAssistant=true",
   },
   {
@@ -102,7 +118,7 @@ export const apps = [
     category: "Arcade & Physics",
     status: "Prototype",
     tags: ["Rallycross", "Xbox Controller", "Single-File HTML"],
-    description: "Skill-heavy weathered motorsport rallycross drift-and-jump track racer with analog Xbox One gamepad support, fixed-timestep slip-angle physics, Z-axis jumps, and procedural Web Audio.",
+    description: "Skill-heavy weathered motorsport rallycross drift-and-jump track racer with analog Xbox One gamepad support, fixed-timestep slip-angle physics, Z-axis jumps, and procedural Web Audio built in a single self-contained HTML file.",
     link: "https://aistudio.google.com/apps/9763ea2e-67df-4041-b184-f53bae6813d9?showPreview=true&showAssistant=true",
   },
   {
@@ -122,7 +138,23 @@ export const apps = [
     link: "https://aistudio.google.com/apps/6789fc7f-2c33-4ca8-b274-b4e48e0b2a2e?showPreview=true&showAssistant=true",
   },
 
-  // --- AI & NightCafe Tools ---
+  // --- AI, Creative & Site Tools ---
+  {
+    name: "jbradbury.com",
+    category: "AI & Creative Tools",
+    status: "Tool",
+    tags: ["GitHub Pages", "Portfolio", "Downloads"],
+    description: "Published applications, direct downloads, release notes, and documentation from J. Bradbury, ready for instant GitHub Pages hosting.",
+    link: "https://www.jbradbury.com/",
+  },
+  {
+    name: "DiffLens",
+    category: "AI & Creative Tools",
+    status: "Tool",
+    tags: ["Image Diff", "AI Analysis", "CamelCase"],
+    description: "Compare two similar images side by side with AI difference analysis covering subjects, placement, lighting, and style, plus character-capped sentence and CamelCase compression.",
+    link: "",
+  },
   {
     name: "NightCafe Daily Challenge Puller",
     category: "AI & Creative Tools",
@@ -152,7 +184,7 @@ export const apps = [
     category: "AI & Creative Tools",
     status: "Tool",
     tags: ["Gemini", "Multi-Persona", "Debate"],
-    description: "Structured multi-persona AI debate workbench featuring Parallel Briefs, Single Cross-Rebuttal, Judge Verdict, model telemetry, and PPD cost analysis.",
+    description: "Structured multi-persona AI debate workbench: Parallel Briefs, Single Cross-Rebuttal, and Speaker of the House Judge Verdict with dynamic persona building, model telemetry, and PPD cost analysis.",
     link: "https://aistudio.google.com/apps/3d53af18-65d9-4f24-8632-ef3dfb7b3756?showPreview=true&showAssistant=true",
   },
   {
