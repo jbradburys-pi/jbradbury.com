@@ -7,7 +7,12 @@ import { Header } from './components/Header';
 import { Hero } from './components/Hero';
 import { ManageAppsModal } from './components/ManageAppsModal';
 import { MobileControlsOverlay } from './components/MobileControlsOverlay';
-import { SkirmishCanvas, type ArcadeHudStats, type LevelRequest } from './components/SkirmishCanvas';
+import {
+  SkirmishCanvas,
+  type ArcadeHudStats,
+  type GamepadStatusInfo,
+  type LevelRequest,
+} from './components/SkirmishCanvas';
 import { SpotlightSection } from './components/SpotlightSection';
 import {
   SID_STORAGE_KEY,
@@ -54,6 +59,7 @@ import {
   schemeSupportsAutoFireToggle,
   type MobileControlScheme,
 } from './utils/mobileControls';
+import { getGamepadHintText } from './utils/gamepadControls';
 
 const LEGACY_KEYS = [
   'jbradbury_apps_catalog_v1',
@@ -195,6 +201,10 @@ export default function App() {
   const [autoFire, setAutoFire] = useState<boolean>(loadInitialAutoFire);
   const [controlsMenuOpen, setControlsMenuOpen] = useState<boolean>(false);
   const [forceTouchControls, setForceTouchControls] = useState<boolean>(false);
+  const [gamepadInfo, setGamepadInfo] = useState<GamepadStatusInfo>({
+    connected: false,
+    label: '',
+  });
   const [isTouchDevice, setIsTouchDevice] = useState<boolean>(() => {
     if (typeof window === 'undefined') return false;
     const coarse =
@@ -701,6 +711,7 @@ export default function App() {
         onExitPlayMode={handleExitPlayMode}
         onHudStatsChange={handleHudStatsChange}
         onThrustChargeChange={handleThrustChargeChange}
+        onGamepadChange={setGamepadInfo}
       />
 
       <div
@@ -818,6 +829,16 @@ export default function App() {
                 <div className="flex items-center justify-between gap-2 font-mono text-[9px] sm:text-[10px] tracking-widest">
                   <span className="text-[#8FA4BA]">WEAPON</span>
                   <span className="flex items-center gap-1.5">
+                    {gamepadInfo.connected && (
+                      <span
+                        data-testid="hud-gamepad-badge"
+                        title={gamepadInfo.label || 'Gamepad connected'}
+                        className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-[#34D399]/14 border border-[#34D399]/40 text-[#6EE7B7] text-[8px] sm:text-[9px] tracking-wider"
+                      >
+                        <span aria-hidden="true" className="w-1.5 h-1.5 rounded-full bg-[#34D399]" />
+                        PAD
+                      </span>
+                    )}
                     {hudStats.hasPowerDrop && !hudStats.weapon && (
                       <span className="text-[#F59E0B] animate-pulse text-[8px] sm:text-[9px]">
                         THRUST TO GRAB
@@ -1082,9 +1103,19 @@ export default function App() {
           )}
 
           {!isTouchDevice && !forceTouchControls && (
-            <div className="relative z-10 flex justify-center">
-              <p className="font-mono text-[10px] sm:text-[11px] tracking-[0.1em] sm:tracking-[0.14em] text-[#8FA4BA]/85 bg-[#0D1218]/45 px-3 py-1 rounded-md border border-[#1E2A38]/50 whitespace-nowrap">
-                WASD / ARROWS · SPACE TO FIRE · ESC TO EXIT
+            <div className="relative z-10 flex justify-center px-2">
+              <p
+                data-testid="play-controls-hint"
+                className="max-w-full font-mono text-[10px] sm:text-[11px] tracking-[0.08em] sm:tracking-[0.14em] text-[#8FA4BA]/85 bg-[#0D1218]/65 px-3 py-1 rounded-md border border-[#1E2A38]/55 text-center leading-relaxed inline-flex items-center justify-center gap-2 sm:whitespace-nowrap"
+              >
+                {gamepadInfo.connected ? (
+                  <>
+                    <span aria-hidden="true" className="w-1.5 h-1.5 rounded-full bg-[#34D399] shrink-0" />
+                    <span>{getGamepadHintText(gamepadInfo.label)}</span>
+                  </>
+                ) : (
+                  'WASD / ARROWS · SPACE TO FIRE · GAMEPAD READY · ESC TO EXIT'
+                )}
               </p>
             </div>
           )}

@@ -26,6 +26,21 @@ import {
   type WireframeShard,
 } from '../utils/skirmishEngine';
 import { canTriggerHaptic, triggerHaptic } from '../utils/mobileControls';
+import {
+  createEmptyGamepadEdgeState,
+  formatGamepadLabel,
+  mapGamepadToInput,
+  mergeManualInputs,
+  selectActiveGamepad,
+  triggerGamepadRumble,
+  type GamepadEdgeState,
+  type GamepadLike,
+} from '../utils/gamepadControls';
+
+export interface GamepadStatusInfo {
+  connected: boolean;
+  label: string;
+}
 
 export interface ArcadeHudStats {
   score: number;
@@ -59,6 +74,7 @@ interface SkirmishCanvasProps {
   onExitPlayMode?: () => void;
   onHudStatsChange?: (stats: ArcadeHudStats) => void;
   onThrustChargeChange?: (charge: number) => void;
+  onGamepadChange?: (info: GamepadStatusInfo) => void;
 }
 
 const PALETTE = {
@@ -664,14 +680,18 @@ export function SkirmishCanvas({
   onExitPlayMode,
   onHudStatsChange,
   onThrustChargeChange,
+  onGamepadChange,
 }: SkirmishCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const stateRef = useRef<SkirmishState | null>(null);
   const manualInputRef = useRef<ManualInput>(createEmptyManualInput());
+  const gamepadEdgesRef = useRef<GamepadEdgeState>(createEmptyGamepadEdgeState());
+  const gamepadStatusKeyRef = useRef<string>('false|');
   const modeCallbackRef = useRef(onPilotModeChange);
   const exitPlayCallbackRef = useRef(onExitPlayMode);
   const hudStatsCallbackRef = useRef(onHudStatsChange);
   const thrustChargeCallbackRef = useRef(onThrustChargeChange);
+  const gamepadCallbackRef = useRef(onGamepadChange);
   const playModeRef = useRef<boolean>(playMode);
   const hapticsEnabledRef = useRef<boolean>(hapticsEnabled);
   const initialBestScoreRef = useRef<number>(initialBestScore);
@@ -707,6 +727,42 @@ export function SkirmishCanvas({
   useEffect(() => {
     thrustChargeCallbackRef.current = onThrustChargeChange;
   }, [onThrustChargeChange]);
+
+  useEffect(() => {
+    gamepadCallbackRef.current = onGamepadChange;
+  }, [onGamepadChange]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof navigator === 'undefined') return;
+    const syncConnectedGamepad = () => {
+      let activePad: GamepadLike | null = null;
+      if (typeof navigator.getGamepads === 'function') {
+        try {
+          activePad = selectActiveGamepad(navigator.getGamepads());
+        } catch {
+          activePad = null;
+        }
+      }
+      const connected = Boolean(activePad);
+      const label = activePad ? formatGamepadLabel(activePad.id) : '';
+      const key = `${connected}|${label}`;
+      if (key !== gamepadStatusKeyRef.current) {
+        gamepadStatusKeyRef.current = key;
+        if (canvasRef.current) {
+          canvasRef.current.dataset.gamepadConnected = connected ? 'true' : 'false';
+        }
+        gamepadCallbackRef.current?.({ connected, label });
+      }
+    };
+
+    syncConnectedGamepad();
+    window.addEventListener('gamepadconnected', syncConnectedGamepad);
+    window.addEventListener('gamepaddisconnected', syncConnectedGamepad);
+    return () => {
+      window.removeEventListener('gamepadconnected', syncConnectedGamepad);
+      window.removeEventListener('gamepaddisconnected', syncConnectedGamepad);
+    };
+  }, []);
 
   useEffect(() => {
     initialBestScoreRef.current = initialBestScore;
@@ -811,6 +867,7 @@ export function SkirmishCanvas({
       if (touchInputRef?.current) {
         touchInputRef.current = createEmptyManualInput();
       }
+      gamepadEdgesRef.current = createEmptyGamepadEdgeState();
     };
 
     const configureSize = () => {
@@ -894,24 +951,46 @@ export function SkirmishCanvas({
 
     const stepEvents = createEmptyStepEvents();
 
-    const maybeVibrate = () => {
-      if (!playModeRef.current || !hapticsEnabledRef.current) return;
-      if (typeof navigator === 'undefined' || typeof navigator.vibrate !== 'function') return;
-      const vibrateFn = navigator.vibrate.bind(navigator);
+    const reportGamepadIfChanged = (pad: GamepadLike | null) => {
+      const connected = Boolean(pad);
+      const label = pad ? formatGamepadLabel(pad.id) : '';
+      const key = `${connected}|${label}`;
+      if (key !== gamepadStatusKeyRef.current) {
+        gamepadStatusKeyRef.current = key;
+        if (canvasRef.current) {
+          canvasRef.current.dataset.gamepadConnected = connected ? 'true' : 'false';
+        }
+        gamepadCallbackRef.current?.({ connected, label });
+      }
+    };
+
+    const maybeVibrate = (activePad: GamepadLike | null) => {
+      if (!playModeRef.current) return;
+      const canPhoneVibrate =
+        hapticsEnabledRef.current &&
+        typeof navigator !== 'undefined' &&
+        typeof navigator.vibrate === 'function';
+      if (!canPhoneVibrate && !activePad) return;
+
+      const vibrateFn = canPhoneVibrate ? navigator.vibrate.bind(navigator) : undefined;
       const now = performance.now();
       const last = lastHapticRef.current;
       if (stepEvents.enemyDestroyed && canTriggerHaptic(last.destroy, now, 80)) {
         last.destroy = now;
-        triggerHaptic(vibrateFn, 18);
+        if (vibrateFn) triggerHaptic(vibrateFn, 18);
+        if (activePad) triggerGamepadRumble(activePad, 0.55, 0.35, 95);
       } else if (stepEvents.enemyHit && canTriggerHaptic(last.hit, now, 65)) {
         last.hit = now;
-        triggerHaptic(vibrateFn, 10);
+        if (vibrateFn) triggerHaptic(vibrateFn, 10);
+        if (activePad) triggerGamepadRumble(activePad, 0.18, 0.28, 45);
       } else if (stepEvents.asteroidBounce && canTriggerHaptic(last.bounce, now, 140)) {
         last.bounce = now;
-        triggerHaptic(vibrateFn, 14);
+        if (vibrateFn) triggerHaptic(vibrateFn, 14);
+        if (activePad) triggerGamepadRumble(activePad, 0.38, 0.2, 65);
       } else if (stepEvents.playerFired && canTriggerHaptic(last.fire, now, 110)) {
         last.fire = now;
-        triggerHaptic(vibrateFn, 8);
+        if (vibrateFn) triggerHaptic(vibrateFn, 8);
+        if (activePad) triggerGamepadRumble(activePad, 0.08, 0.14, 28);
       }
     };
 
@@ -927,9 +1006,34 @@ export function SkirmishCanvas({
         lastTs = ts;
         const sim = stateRef.current;
         if (sim) {
+          let activePad: GamepadLike | null = null;
+          if (typeof navigator !== 'undefined' && typeof navigator.getGamepads === 'function') {
+            try {
+              activePad = selectActiveGamepad(navigator.getGamepads());
+            } catch {
+              activePad = null;
+            }
+          }
+          reportGamepadIfChanged(activePad);
+          const mappedPad = mapGamepadToInput(activePad, gamepadEdgesRef.current);
+          gamepadEdgesRef.current = mappedPad.rawButtons;
+
+          if (playModeRef.current && mappedPad.exitPressed) {
+            manualInputRef.current = createEmptyManualInput();
+            if (touchInputRef?.current) {
+              touchInputRef.current = createEmptyManualInput();
+            }
+            exitPlayCallbackRef.current?.();
+            rafId = window.requestAnimationFrame(tick);
+            return;
+          }
+          if (playModeRef.current && sim.wavePhase === 'complete' && mappedPad.menuPressed) {
+            selectPlayLevel(sim, 1);
+          }
+
           const kb = manualInputRef.current;
           const touch = touchInputRef?.current;
-          const combinedInput: ManualInput = touch
+          const baseInput: ManualInput = touch
             ? {
                 left: kb.left || touch.left,
                 right: kb.right || touch.right,
@@ -944,12 +1048,13 @@ export function SkirmishCanvas({
                 autoFire: touch.autoFire,
               }
             : kb;
+          const combinedInput = activePad ? mergeManualInputs(baseInput, mappedPad.input) : baseInput;
           stepSkirmishState(sim, dt, Math.random, combinedInput, stepEvents);
           if (shipScreenPosRef) {
             shipScreenPosRef.current.x = sim.player.x;
             shipScreenPosRef.current.y = sim.player.y;
           }
-          maybeVibrate();
+          maybeVibrate(activePad);
           reportModeIfChanged(sim.mode);
           reportHudIfChanged(sim);
           renderSkirmish(ctx, sim);
