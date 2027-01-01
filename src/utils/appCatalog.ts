@@ -30,8 +30,20 @@ export function isPublishedApp(app: PortfolioApp): boolean {
   return app.status.trim().toLowerCase() === 'published';
 }
 
+export const SPOTLIGHT_EXCLUDED_NAMES: readonly string[] = ['frostpine dash'];
+
 export function getSpotlightApps(apps: PortfolioApp[]): PortfolioApp[] {
   return apps.filter(isPublishedApp);
+}
+
+export function getFeaturedSpotlightApps(
+  apps: PortfolioApp[],
+  excludedNames: readonly string[] = SPOTLIGHT_EXCLUDED_NAMES
+): PortfolioApp[] {
+  const excluded = new Set(excludedNames.map((name) => name.trim().toLowerCase()));
+  return getSpotlightApps(apps).filter(
+    (app) => !excluded.has(app.name.trim().toLowerCase())
+  );
 }
 
 export function filterApps(
@@ -215,11 +227,23 @@ export function getLinkHost(url: string): string {
   }
 }
 
-export type AppVisualTheme = 'orbital' | 'frostpine' | 'aiLab' | 'default';
+export type AppVisualTheme =
+  | 'orbital'
+  | 'skirmishSpace'
+  | 'skirmishCavern'
+  | 'frostpine'
+  | 'aiLab'
+  | 'default';
 
 export function getAppVisualTheme(app: PortfolioApp): AppVisualTheme {
   const name = app.name.toLowerCase();
   const category = app.category.toLowerCase();
+  if (name.includes('cavern thrust') || (name.includes('skirmish') && name.includes('cavern'))) {
+    return 'skirmishCavern';
+  }
+  if (name.includes('skirmish space') || name.includes('space arcade')) {
+    return 'skirmishSpace';
+  }
   if (
     name.includes('orbital') ||
     name.includes('vector') ||

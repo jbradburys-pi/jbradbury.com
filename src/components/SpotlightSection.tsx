@@ -27,14 +27,18 @@ export function SpotlightSection({ apps, onSelectApp }: SpotlightSectionProps) {
           </p>
         </div>
         <span className="font-mono text-xs tabular-nums text-[#8FA4BA]">
-          {apps.length} published
+          {apps.length} featured
         </span>
       </div>
 
       <div
         data-testid="spotlight-grid"
         className={`mt-8 grid grid-cols-1 ${
-          apps.length === 1 ? 'max-w-3xl' : 'lg:grid-cols-2'
+          apps.length === 1
+            ? 'max-w-3xl'
+            : apps.length === 2
+            ? 'lg:grid-cols-2'
+            : 'md:grid-cols-2 lg:grid-cols-3'
         } gap-6`}
       >
         {apps.map((app, index) => {
@@ -42,10 +46,16 @@ export function SpotlightSection({ apps, onSelectApp }: SpotlightSectionProps) {
           const href = app.link.trim() || GITHUB_PROFILE_URL;
           const ctaLabel = getLinkLabel(app.link);
           const accentText =
-            theme === 'frostpine' ? 'text-[#38BDF8]' : 'text-[#F59E0B]';
+            theme === 'frostpine' || theme === 'skirmishSpace'
+              ? 'text-[#38BDF8]'
+              : theme === 'skirmishCavern'
+              ? 'text-[#34D399]'
+              : 'text-[#F59E0B]';
           const buttonStyle =
-            theme === 'frostpine'
+            theme === 'frostpine' || theme === 'skirmishSpace'
               ? 'bg-[#38BDF8] text-[#09121A] hover:bg-[#7DD3FC]'
+              : theme === 'skirmishCavern'
+              ? 'bg-[#34D399] text-[#071412] hover:bg-[#6EE7B7]'
               : 'bg-[#F59E0B] text-[#0D1218] hover:bg-[#FBBF24]';
 
           return (
@@ -63,7 +73,7 @@ export function SpotlightSection({ apps, onSelectApp }: SpotlightSectionProps) {
                 <AppArtwork app={app} className="w-full aspect-[16/9]" />
               </button>
 
-              <div className="p-6 sm:p-7 flex flex-col flex-1">
+              <div className="p-5 sm:p-6 flex flex-col flex-1">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="text-xs font-medium text-[#9BB0C5]">
                     {app.category}
@@ -76,7 +86,13 @@ export function SpotlightSection({ apps, onSelectApp }: SpotlightSectionProps) {
                   </span>
                 </div>
 
-                <h3 className="mt-3 font-display text-2xl sm:text-[28px] font-semibold tracking-[-0.02em] text-[#F2F6FA] leading-tight">
+                <h3
+                  className={`mt-3 font-display font-semibold tracking-[-0.02em] text-[#F2F6FA] leading-tight ${
+                    apps.length >= 3
+                      ? 'text-2xl lg:text-[22px] xl:text-[24px]'
+                      : 'text-2xl sm:text-[28px]'
+                  }`}
+                >
                   <button
                     type="button"
                     onClick={() => onSelectApp(app)}

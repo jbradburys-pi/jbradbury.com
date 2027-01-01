@@ -20,6 +20,7 @@ import {
   filterApps,
   formatAppsJsFile,
   getCatalogSignature,
+  getFeaturedSpotlightApps,
   getSpotlightApps,
   normalizeApps,
 } from './utils/appCatalog';
@@ -622,7 +623,8 @@ export default function App() {
     }
   }, []);
 
-  const spotlightApps = useMemo(() => getSpotlightApps(apps), [apps]);
+  const publishedApps = useMemo(() => getSpotlightApps(apps), [apps]);
+  const spotlightApps = useMemo(() => getFeaturedSpotlightApps(apps), [apps]);
   const filteredApps = useMemo(
     () => filterApps(apps, activeCategory, query),
     [apps, activeCategory, query]
@@ -726,7 +728,7 @@ export default function App() {
         <main className="relative z-10 flex-1">
           <Hero
             totalApps={apps.length}
-            publishedCount={spotlightApps.length}
+            publishedCount={publishedApps.length}
             bestScore={bestScore}
             onEnterPlayMode={handleEnterPlayMode}
           />

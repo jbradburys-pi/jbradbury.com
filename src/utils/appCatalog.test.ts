@@ -7,6 +7,7 @@ import {
   formatAppsJsFile,
   getAppVisualTheme,
   getCatalogSignature,
+  getFeaturedSpotlightApps,
   getLinkHost,
   getLinkLabel,
   getSpotlightApps,
@@ -167,4 +168,31 @@ test('formatAppsJsFile, catalog signature, theme mapping, and link labels work a
   assert.equal(getLinkLabel('https://github.com/jbradburys-pi/frostpine-dash'), 'View Repo');
   assert.equal(getLinkLabel('https://aistudio.google.com/apps/demo'), 'Launch App');
   assert.equal(getLinkHost('https://www.github.com/jbradburys-pi'), 'github.com');
+});
+
+test('getFeaturedSpotlightApps excludes Frostpine Dash and maps Skirmish artwork themes', () => {
+  const spaceApp: PortfolioApp = {
+    name: 'Skirmish Space Arcade',
+    category: 'Arcade & Physics',
+    status: 'Published',
+    tags: ['HTML5', '2D'],
+    description: 'Space combat arcade.',
+    link: 'https://skirmish-space-arcade.ai.studio',
+  };
+  const cavernApp: PortfolioApp = {
+    name: 'SKIRMISH: Cavern Thrust',
+    category: 'Arcade & Physics',
+    status: 'Published',
+    tags: ['Vector-Pixel'],
+    description: 'Retro cavern thrust arcade.',
+    link: 'https://skirmish-cavern-thrust.ai.studio',
+  };
+
+  const featured = getFeaturedSpotlightApps([...fixtures, spaceApp, cavernApp]);
+  assert.deepEqual(
+    featured.map((app) => app.name),
+    ['Orbital Tow — Vector Thrust', 'Skirmish Space Arcade', 'SKIRMISH: Cavern Thrust']
+  );
+  assert.equal(getAppVisualTheme(spaceApp), 'skirmishSpace');
+  assert.equal(getAppVisualTheme(cavernApp), 'skirmishCavern');
 });
