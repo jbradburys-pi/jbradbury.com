@@ -23,7 +23,7 @@ interface HeaderProps {
 const NAV_LINKS = [
   { href: '#spotlight', label: 'Spotlight' },
   { href: '#catalog', label: 'The Workbench' },
-  { href: '#hosting-drawer', label: 'Hosting' },
+  { href: '#ai-section', label: 'AI' },
 ];
 
 export function Header({

@@ -4,18 +4,23 @@ import {
   MAX_DIFFICULTY_LEVEL,
   POWER_DROP_LIFETIME,
   SKIRMISH_LIMITS,
+  WEAPON_SETTINGS,
   clampDt,
   createEmptyManualInput,
   createInitialSkirmishState,
   exitPlaySession,
+  getArchetypeTelegraphRange,
   getDpr,
   getEffectiveFxDefault,
   getEnemyScoreValue,
   getPatrolAnchors,
+  getScaledEnemyHp,
   getThrustRampFactor,
+  getWaveBannerInfo,
   getWaveClearBonus,
   getWaveComposition,
   isEditableElement,
+  isHeavyArchetype,
   isScrollKey,
   mapKeyToControl,
   readStoredBestScore,
@@ -516,11 +521,15 @@ test('escalating wave compositions, dreadnought spread volleys, tiered scores, a
   assert.equal(state.projectiles.filter((p) => p.owner === 'drone' && p.accent === 'rose').length, 3);
 });
 
-test('levels can be selected directly, scale enemy health, and cap progression at level 10', () => {
+test('levels can be selected directly, scale enemy health reasonably, reset run score, and complete at level 10', () => {
   const rng = createSeededRng(606);
   const state = createInitialSkirmishState(1200, 800, rng);
-  startPlaySession(state, 0, rng, 5);
+  startPlaySession(state, 900, rng, 5);
   assert.equal(state.wave, 5);
+  state.score = 650;
+  state.destroyedCount = 4;
+  state.player.weapon = 'spread';
+  state.player.weaponTimer = 20;
 
   state.projectiles.push({
     id: state.nextId++,
@@ -536,21 +545,105 @@ test('levels can be selected directly, scale enemy health, and cap progression a
   spawnPowerDrop(state, 50, 50, rng);
   selectPlayLevel(state, 2, rng);
   assert.equal(state.wave, 2);
+  assert.equal(state.score, 0);
+  assert.equal(state.destroyedCount, 0);
+  assert.equal(state.bestScore, 900);
+  assert.equal(state.player.weapon, null);
   assert.equal(state.projectiles.length, 0);
   assert.equal(state.powerDrops.length, 0);
 
+  // Curved HP scaling avoids Level 10 bullet sponges (Lv 1-3: +0, Lv 4-6: +1, Lv 7-9: +2, Lv 10: +3)
   spawnArchetypeDrone(state, 'scout', rng);
-  assert.equal(state.drones.at(-1)?.maxHp, 2);
+  assert.equal(state.drones.at(-1)?.maxHp, 1);
+  assert.equal(getScaledEnemyHp('scout', 4, true), 2);
+  assert.equal(getScaledEnemyHp('scout', 7, true), 3);
   selectPlayLevel(state, MAX_DIFFICULTY_LEVEL, rng);
   spawnArchetypeDrone(state, 'scout', rng);
-  assert.equal(state.drones.at(-1)?.maxHp, MAX_DIFFICULTY_LEVEL);
+  assert.equal(state.drones.at(-1)?.maxHp, 4);
+  assert.equal(getScaledEnemyHp('dreadnought', MAX_DIFFICULTY_LEVEL, true), 7);
+  assert.ok(getEnemyScoreValue('scout', MAX_DIFFICULTY_LEVEL) > getEnemyScoreValue('scout', 1));
+
+  // Selecting past max clamps to MAX_DIFFICULTY_LEVEL
   selectPlayLevel(state, 99, rng);
   assert.equal(state.wave, MAX_DIFFICULTY_LEVEL);
+
+  // Clearing Wave 10 transitions to 'complete' rather than looping endlessly
+  state.waveQueue = [];
   state.drones = [];
-  state.wavePhase = 'breather';
-  state.waveBreatherTimer = 0.01;
+  state.asteroids = [];
   stepSkirmishState(state, 0.02, rng, createEmptyManualInput());
   assert.equal(state.wave, MAX_DIFFICULTY_LEVEL);
+  assert.equal(state.wavePhase, 'complete');
+  assert.equal(state.waveBannerText, 'SECTOR CLEARED');
+
+  // Advancing time while complete does not restart Wave 10 or farm bonus points
+  const completedScore = state.score;
+  for (let i = 0; i < 60; i += 1) {
+    stepSkirmishState(state, 0.05, rng, createEmptyManualInput());
+  }
+  assert.equal(state.wavePhase, 'complete');
+  assert.equal(state.score, completedScore);
+  assert.equal(state.drones.length, 0);
+});
+
+test('wave banners announce each newly unlocked enemy and archetypes fire distinct patterns', () => {
+  assert.equal(getWaveBannerInfo(1).subtext, 'SCOUT PATROL');
+  assert.equal(getWaveBannerInfo(2).subtext, 'INTERCEPTORS INBOUND');
+  assert.equal(getWaveBannerInfo(3).subtext, 'DREADNOUGHTS DETECTED');
+  assert.equal(getWaveBannerInfo(4).subtext, 'BOMBERS INBOUND');
+  assert.equal(getWaveBannerInfo(5).subtext, 'PHANTOMS DETECTED');
+  assert.equal(getWaveBannerInfo(6).subtext, 'GUNSHIPS INBOUND');
+  assert.equal(getWaveBannerInfo(10).subtext, 'APEX WAVE');
+
+  // Threat-ordered base scores and heavy shatter classification
+  assert.ok(getEnemyScoreValue('bomber') > getEnemyScoreValue('phantom'));
+  assert.equal(isHeavyArchetype('gunship'), true);
+  assert.equal(isHeavyArchetype('bomber'), true);
+  assert.equal(isHeavyArchetype('scout'), false);
+  assert.ok(getArchetypeTelegraphRange('phantom')[1] < getArchetypeTelegraphRange('dreadnought')[0]);
+
+  // Every pickup weapon matches or beats standard weapon sustained DPS (2 / 0.22 ≈ 9.09)
+  const standardDps = 2 / 0.22;
+  assert.ok((WEAPON_SETTINGS.heavy.damage * WEAPON_SETTINGS.heavy.count) / WEAPON_SETTINGS.heavy.cooldown > standardDps);
+  assert.ok((WEAPON_SETTINGS.rapid.damage * WEAPON_SETTINGS.rapid.count) / WEAPON_SETTINGS.rapid.cooldown > standardDps);
+  assert.ok((WEAPON_SETTINGS.spread.damage * WEAPON_SETTINGS.spread.count) / WEAPON_SETTINGS.spread.cooldown > standardDps);
+
+  // Confirm Gunship fires twin flanking wing bolts in a double volley
+  const rng = createSeededRng(612);
+  const state = createInitialSkirmishState(1200, 800, rng);
+  startPlaySession(state, 0, rng, 6);
+  state.drones = [];
+  state.projectiles = [];
+  state.asteroids = [];
+  spawnArchetypeDrone(state, 'gunship', rng);
+  const gunship = state.drones[0];
+  gunship.phase = 'skirmish';
+  gunship.x = 600;
+  gunship.y = 200;
+  gunship.skirmishTelegraph = 0.02;
+  gunship.skirmishTelegraphMax = 0.75;
+  stepSkirmishState(state, 0.04, rng, createEmptyManualInput());
+  stepSkirmishState(state, 0.05, rng, createEmptyManualInput());
+  assert.equal(state.projectiles.filter((p) => p.owner === 'drone').length, 2);
+  assert.equal(gunship.skirmishShotBurst, 1);
+  // Advance past 0.28s burst spacing to confirm second twin volley fires
+  for (let i = 0; i < 8; i += 1) {
+    stepSkirmishState(state, 0.04, rng, createEmptyManualInput());
+  }
+  assert.equal(state.projectiles.filter((p) => p.owner === 'drone').length, 4);
+
+  // Confirm Bomber fires a 5-way carpet spread
+  state.drones = [];
+  state.projectiles = [];
+  spawnArchetypeDrone(state, 'bomber', rng);
+  const bomber = state.drones[0];
+  bomber.phase = 'skirmish';
+  bomber.x = 600;
+  bomber.y = 200;
+  bomber.skirmishTelegraph = 0.02;
+  bomber.skirmishTelegraphMax = 0.7;
+  stepSkirmishState(state, 0.04, rng, createEmptyManualInput());
+  assert.equal(state.projectiles.filter((p) => p.owner === 'drone').length, 5);
 });
 
 test('weapon drops require thrust to collect and expire after 30 seconds', () => {

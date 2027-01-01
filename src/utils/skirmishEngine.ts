@@ -22,7 +22,7 @@ export type DronePhase = 'enter' | 'telegraph' | 'engage' | 'skirmish' | 'warp';
 export type ProjectileOwner = 'player' | 'drone';
 export type PilotMode = 'auto' | 'manual';
 export type ControlAction = 'left' | 'right' | 'thrust' | 'brake' | 'fire' | 'togglePilot';
-export type WavePhase = 'active' | 'breather';
+export type WavePhase = 'active' | 'breather' | 'complete';
 
 export interface ManualInput {
   left: boolean;
@@ -222,9 +222,27 @@ export const ENEMY_SCORE_VALUES: Record<EnemyArchetype, number> = {
   scout: 100,
   interceptor: 250,
   dreadnought: 500,
-  bomber: 350,
-  phantom: 400,
+  bomber: 400,
+  phantom: 350,
   gunship: 450,
+};
+
+export const ENEMY_BASE_HP: Record<EnemyArchetype, number> = {
+  scout: 1,
+  interceptor: 2,
+  dreadnought: 4,
+  bomber: 3,
+  phantom: 2,
+  gunship: 4,
+};
+
+export const WEAPON_SETTINGS: Record<
+  PlayerWeapon,
+  { count: number; cooldown: number; damage: number; speed: number }
+> = {
+  spread: { count: 5, cooldown: 0.3, damage: 1, speed: 430 },
+  rapid: { count: 1, cooldown: 0.1, damage: 1, speed: 510 },
+  heavy: { count: 1, cooldown: 0.26, damage: 3, speed: 410 },
 };
 
 export const WAVE_CLEAR_BONUS_BASE = 150;
@@ -261,8 +279,65 @@ export function readStoredBestScore(raw: string | null | undefined): number {
   return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
 }
 
-export function getEnemyScoreValue(archetype: EnemyArchetype): number {
-  return ENEMY_SCORE_VALUES[archetype] ?? 100;
+export function getEnemyScoreValue(archetype: EnemyArchetype, wave = 1): number {
+  const base = ENEMY_SCORE_VALUES[archetype] ?? 100;
+  const level = clampDifficultyLevel(wave);
+  if (level <= 1) return base;
+  return Math.round((base * (1 + (level - 1) * 0.1)) / 10) * 10;
+}
+
+export function getScaledEnemyHp(
+  archetype: EnemyArchetype,
+  wave: number,
+  fullscreenPlay: boolean
+): number {
+  if (!fullscreenPlay) {
+    return archetype === 'scout' ? 2 : ENEMY_BASE_HP[archetype];
+  }
+  const level = clampDifficultyLevel(wave);
+  const scalingBonus = Math.floor((level - 1) / 3);
+  return ENEMY_BASE_HP[archetype] + scalingBonus;
+}
+
+export function getArchetypeTelegraphRange(archetype: EnemyArchetype): [number, number] {
+  switch (archetype) {
+    case 'dreadnought':
+      return [0.78, 0.92];
+    case 'gunship':
+      return [0.68, 0.84];
+    case 'bomber':
+      return [0.64, 0.8];
+    case 'interceptor':
+      return [0.48, 0.62];
+    case 'phantom':
+      return [0.34, 0.46];
+    default:
+      return [0.56, 0.74];
+  }
+}
+
+export function isHeavyArchetype(archetype: EnemyArchetype): boolean {
+  return archetype === 'dreadnought' || archetype === 'bomber' || archetype === 'gunship';
+}
+
+export function getWaveBannerInfo(wave: number): { text: string; subtext: string } {
+  const level = clampDifficultyLevel(wave);
+  const subtexts: Record<number, string> = {
+    1: 'SCOUT PATROL',
+    2: 'INTERCEPTORS INBOUND',
+    3: 'DREADNOUGHTS DETECTED',
+    4: 'BOMBERS INBOUND',
+    5: 'PHANTOMS DETECTED',
+    6: 'GUNSHIPS INBOUND',
+    7: 'MIXED ARMADA',
+    8: 'ELITE SQUADRON',
+    9: 'FINAL VANGUARD',
+    10: 'APEX WAVE',
+  };
+  return {
+    text: `WAVE ${level}`,
+    subtext: subtexts[level] ?? 'SCOUT PATROL',
+  };
 }
 
 export function getWaveClearBonus(clearedWave: number): number {
@@ -694,20 +769,11 @@ export function beginWave(
   state.wave = clampDifficultyLevel(waveNumber);
   state.wavePhase = 'active';
   state.waveQueue = getWaveComposition(state.wave);
+  state.waveBreatherTimer = 0;
   state.waveBannerTimer = SKIRMISH_LIMITS.waveBannerDuration;
-  state.waveBannerText = `WAVE ${state.wave}`;
-  const newestEnemy = [...state.waveQueue].sort(
-    (a, b) => ENEMY_SCORE_VALUES[b] - ENEMY_SCORE_VALUES[a]
-  )[0];
-  const enemyLabels: Record<EnemyArchetype, string> = {
-    scout: 'SCOUT PATROL',
-    interceptor: 'INTERCEPTORS INBOUND',
-    dreadnought: 'DREADNOUGHTS DETECTED',
-    bomber: 'BOMBERS INBOUND',
-    phantom: 'PHANTOMS DETECTED',
-    gunship: 'GUNSHIPS INBOUND',
-  };
-  state.waveBannerSubtext = newestEnemy ? enemyLabels[newestEnemy] : 'SCOUT PATROL';
+  const banner = getWaveBannerInfo(state.wave);
+  state.waveBannerText = banner.text;
+  state.waveBannerSubtext = banner.subtext;
 
   // Spawn initial batch right away while keeping total active within cap
   const initialCount = Math.min(3, state.waveQueue.length);
@@ -725,9 +791,16 @@ export function selectPlayLevel(
   level: number,
   rng: () => number = Math.random
 ): void {
+  state.score = 0;
+  state.destroyedCount = 0;
+  state.player.weapon = null;
+  state.player.weaponTimer = 0;
   state.drones = [];
   state.projectiles = [];
   state.powerDrops = [];
+  state.shards = [];
+  state.sparks = [];
+  state.respawnTimers = [];
   beginWave(state, level, rng);
 }
 
@@ -905,9 +978,10 @@ export function emitWireframeShatter(
   y: number,
   color: 'cyan' | 'emerald' | 'rose',
   radius: number,
-  rng: () => number
+  rng: () => number,
+  heavyOverride?: boolean
 ): void {
-  const isHeavy = color === 'rose';
+  const isHeavy = heavyOverride ?? color === 'rose';
   const shardCount = isHeavy ? 10 : 6;
   for (let i = 0; i < shardCount; i += 1) {
     const baseAngle = (Math.PI * 2 * i) / shardCount + randRange(rng, -0.25, 0.25);
@@ -988,21 +1062,9 @@ function createDrone(
       : archetype === 'scout'
       ? 10
       : 16;
-  const baseHp: Record<EnemyArchetype, number> = {
-    scout: state.fullscreenPlay ? 1 : 2,
-    interceptor: 2,
-    dreadnought: 4,
-    bomber: 3,
-    phantom: 2,
-    gunship: 4,
-  };
-  const hp = baseHp[archetype] + (state.fullscreenPlay ? state.wave - 1 : 0);
-  const telegraphDuration =
-    archetype === 'dreadnought' || archetype === 'gunship'
-      ? 0.88
-      : archetype === 'phantom'
-      ? 0.42
-      : randRange(rng, 0.55, 0.78);
+  const hp = getScaledEnemyHp(archetype, state.wave, state.fullscreenPlay);
+  const [teleMin, teleMax] = getArchetypeTelegraphRange(archetype);
+  const telegraphDuration = randRange(rng, teleMin, teleMax);
   const isCompact = state.width < 900;
 
   let baseOrbit: number;
@@ -1043,7 +1105,7 @@ function createDrone(
     orbitDir: rng() < 0.5 ? 1 : -1,
     orbitRadius: baseOrbit,
     skirmishTelegraph: 0,
-    skirmishTelegraphMax: archetype === 'dreadnought' ? 0.88 : 0.62,
+    skirmishTelegraphMax: telegraphDuration,
     skirmishShotBurst: 0,
   };
 }
@@ -1337,15 +1399,7 @@ function updatePlayer(
     const shouldFire =
       Boolean(manualInput.fire) || (Boolean(manualInput.autoFire) && state.fullscreenPlay);
     if (shouldFire && player.fireCooldown <= 0) {
-      const weaponSettings: Record<
-        PlayerWeapon,
-        { count: number; cooldown: number; damage: number; speed: number }
-      > = {
-        spread: { count: 5, cooldown: 0.34, damage: 1, speed: 430 },
-        rapid: { count: 1, cooldown: 0.1, damage: 1, speed: 490 },
-        heavy: { count: 1, cooldown: 0.44, damage: 3, speed: 390 },
-      };
-      const settings = player.weapon ? weaponSettings[player.weapon] : null;
+      const settings = player.weapon ? WEAPON_SETTINGS[player.weapon] : null;
       firePlayerBurst(
         state,
         player.angle,
@@ -1651,7 +1705,7 @@ function updateDrones(state: SkirmishState, dt: number, rng: () => number): void
               dr.archetype === 'bomber'
                 ? randRange(rng, 2.5, 3.2)
                 : randRange(rng, 2.15, 2.85);
-          } else if (dr.archetype === 'interceptor' || dr.archetype === 'phantom') {
+          } else if (dr.archetype === 'interceptor' || dr.archetype === 'phantom' || dr.archetype === 'gunship') {
             dr.skirmishShotBurst = 2;
             dr.shotCooldown = 0.04;
           } else {
@@ -1671,36 +1725,54 @@ function updateDrones(state: SkirmishState, dt: number, rng: () => number): void
               : dr.archetype === 'interceptor'
               ? randRange(rng, 224, 248)
               : dr.archetype === 'gunship'
-              ? randRange(rng, 190, 216)
+              ? randRange(rng, 206, 232)
               : randRange(rng, 168, 188);
-          pushProjectile(state, {
-            id: state.nextId++,
-            owner: 'drone',
-            x: dr.x + Math.cos(aim) * (dr.radius + 3),
-            y: dr.y + Math.sin(aim) * (dr.radius + 3),
-            vx: Math.cos(aim) * speed,
-            vy: Math.sin(aim) * speed,
-            life: 2.6,
-            maxLife: 2.6,
-            accent: dr.accent,
-          });
+          if (dr.archetype === 'gunship') {
+            // Gunship fires twin flanking wing bolts in a crisp double volley
+            for (const wingOffset of [-0.085, 0.085]) {
+              const a = aim + wingOffset;
+              pushProjectile(state, {
+                id: state.nextId++,
+                owner: 'drone',
+                x: dr.x + Math.cos(a) * (dr.radius + 4),
+                y: dr.y + Math.sin(a) * (dr.radius + 4),
+                vx: Math.cos(a) * speed,
+                vy: Math.sin(a) * speed,
+                life: 2.7,
+                maxLife: 2.7,
+                accent: dr.accent,
+              });
+            }
+          } else {
+            pushProjectile(state, {
+              id: state.nextId++,
+              owner: 'drone',
+              x: dr.x + Math.cos(aim) * (dr.radius + 3),
+              y: dr.y + Math.sin(aim) * (dr.radius + 3),
+              vx: Math.cos(aim) * speed,
+              vy: Math.sin(aim) * speed,
+              life: 2.6,
+              maxLife: 2.6,
+              accent: dr.accent,
+            });
+          }
           dr.skirmishShotBurst -= 1;
           dr.shotCooldown =
             dr.skirmishShotBurst > 0
-              ? 0.24
+              ? dr.archetype === 'gunship'
+                ? 0.28
+                : 0.24
               : dr.archetype === 'phantom' || dr.archetype === 'interceptor'
               ? randRange(rng, 1.55, 2.15)
+              : dr.archetype === 'gunship'
+              ? randRange(rng, 1.9, 2.45)
               : randRange(rng, 1.85, 2.55);
         }
       } else {
         dr.shotCooldown -= dt;
         if (dr.shotCooldown <= 0) {
-          const telegraphDur =
-            dr.archetype === 'dreadnought'
-              ? randRange(rng, 0.78, 0.92)
-              : dr.archetype === 'interceptor'
-              ? randRange(rng, 0.48, 0.62)
-              : randRange(rng, 0.56, 0.74);
+          const [teleMin, teleMax] = getArchetypeTelegraphRange(dr.archetype);
+          const telegraphDur = randRange(rng, teleMin, teleMax);
           dr.skirmishTelegraph = telegraphDur;
           dr.skirmishTelegraphMax = telegraphDur;
         }
@@ -1856,11 +1928,22 @@ function updateProjectiles(
           emitBurst(state, p.x, p.y, dr.accent, state.mode === 'manual' ? 6 : 5, 34, 86, rng);
           if (dr.hp <= 0) {
             if (events) events.enemyDestroyed = true;
-            emitWireframeShatter(state, dr.x, dr.y, dr.accent, dr.radius, rng);
+            emitWireframeShatter(
+              state,
+              dr.x,
+              dr.y,
+              dr.accent,
+              dr.radius,
+              rng,
+              isHeavyArchetype(dr.archetype)
+            );
             if (state.mode === 'manual') {
               drones.splice(dIdx, 1);
               state.destroyedCount += 1;
-              state.score += getEnemyScoreValue(dr.archetype);
+              state.score += getEnemyScoreValue(
+                dr.archetype,
+                state.fullscreenPlay ? state.wave : 1
+              );
               if (state.fullscreenPlay && rng() < 0.24) {
                 spawnPowerDrop(state, dr.x, dr.y, rng);
               }
@@ -2003,7 +2086,7 @@ export function stepSkirmishState(
       if (state.waveBreatherTimer <= 0) {
         beginWave(state, state.wave + 1, rng);
       }
-    } else {
+    } else if (state.wavePhase === 'active') {
       if (state.waveQueue.length > 0 && state.drones.length < SKIRMISH_LIMITS.maxActiveDronesPlay) {
         state.waveSpawnTimer -= dt;
         if (state.waveSpawnTimer <= 0) {
@@ -2058,11 +2141,19 @@ export function stepSkirmishState(
     if (state.score > state.bestScore) {
       state.bestScore = state.score;
     }
-    state.wavePhase = 'breather';
-    state.waveBreatherTimer = SKIRMISH_LIMITS.waveBreatherDuration;
-    state.waveBannerTimer = SKIRMISH_LIMITS.waveBreatherDuration;
-    state.waveBannerText = `WAVE ${state.wave} CLEAR`;
-    state.waveBannerSubtext = `+${bonus} BONUS`;
+    if (state.wave >= MAX_DIFFICULTY_LEVEL) {
+      state.wavePhase = 'complete';
+      state.waveBreatherTimer = 0;
+      state.waveBannerTimer = Number.POSITIVE_INFINITY;
+      state.waveBannerText = 'SECTOR CLEARED';
+      state.waveBannerSubtext = `ALL ${MAX_DIFFICULTY_LEVEL} LEVELS COMPLETE · +${bonus} BONUS`;
+    } else {
+      state.wavePhase = 'breather';
+      state.waveBreatherTimer = SKIRMISH_LIMITS.waveBreatherDuration;
+      state.waveBannerTimer = SKIRMISH_LIMITS.waveBreatherDuration;
+      state.waveBannerText = `WAVE ${state.wave} CLEAR`;
+      state.waveBannerSubtext = `+${bonus} BONUS`;
+    }
   }
 
   updateSparks(state, dt);

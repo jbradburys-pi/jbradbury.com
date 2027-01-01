@@ -1,13 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AboutFooter } from './components/AboutFooter';
+import { AiSection } from './components/AiSection';
 import { AppDetailModal } from './components/AppDetailModal';
 import { AppsSection } from './components/AppsSection';
 import { Header } from './components/Header';
 import { Hero } from './components/Hero';
-import { HostingDrawer } from './components/HostingDrawer';
 import { ManageAppsModal } from './components/ManageAppsModal';
 import { MobileControlsOverlay } from './components/MobileControlsOverlay';
-import { SkirmishCanvas, type ArcadeHudStats } from './components/SkirmishCanvas';
+import { SkirmishCanvas, type ArcadeHudStats, type LevelRequest } from './components/SkirmishCanvas';
 import { SpotlightSection } from './components/SpotlightSection';
 import {
   SID_STORAGE_KEY,
@@ -28,6 +28,7 @@ import {
   FX_STORAGE_KEY,
   MAX_DIFFICULTY_LEVEL,
   createEmptyManualInput,
+  getWaveBannerInfo,
   readStoredBestScore,
   readStoredFxPreference,
   type ManualInput,
@@ -168,16 +169,19 @@ export default function App() {
   const [pilotMode, setPilotMode] = useState<PilotMode>('auto');
   const [playMode, setPlayMode] = useState(false);
   const [selectedLevel, setSelectedLevel] = useState(1);
+  const [levelRequest, setLevelRequest] = useState<LevelRequest | null>(null);
   const [bestScore, setBestScore] = useState<number>(loadInitialBestScore);
   const [hudStats, setHudStats] = useState<ArcadeHudStats>(() => ({
     score: 0,
     bestScore: loadInitialBestScore(),
     destroyedCount: 0,
     wave: 1,
+    wavePhase: 'active',
     bannerText: '',
     bannerSubtext: '',
     weapon: null,
     weaponTimeRemaining: 0,
+    hasPowerDrop: false,
   }));
   const playModeRef = useRef<boolean>(false);
   const touchInputRef = useRef<ManualInput>(createEmptyManualInput());
@@ -482,18 +486,30 @@ export default function App() {
     });
   }, []);
 
+  const handleRequestLevel = useCallback((level: number) => {
+    const clamped = Math.max(1, Math.min(MAX_DIFFICULTY_LEVEL, level));
+    setSelectedLevel(clamped);
+    setLevelRequest((prev) => ({ level: clamped, nonce: (prev?.nonce ?? 0) + 1 }));
+  }, []);
+
   const handleEnterPlayMode = useCallback(() => {
     setSelectedIndex(null);
     setManageOpen(false);
+    const startLevel = 1;
+    const banner = getWaveBannerInfo(startLevel);
+    setSelectedLevel(startLevel);
+    setLevelRequest(null);
     setHudStats({
       score: 0,
       bestScore,
       destroyedCount: 0,
-      wave: selectedLevel,
-      bannerText: `WAVE ${selectedLevel}`,
-      bannerSubtext: 'SCOUT PATROL',
+      wave: startLevel,
+      wavePhase: 'active',
+      bannerText: banner.text,
+      bannerSubtext: banner.subtext,
       weapon: null,
       weaponTimeRemaining: 0,
+      hasPowerDrop: false,
     });
     setPilotMode('manual');
     setPlayMode(true);
@@ -510,7 +526,7 @@ export default function App() {
     } catch {
       // Ignore fullscreen permission errors.
     }
-  }, [bestScore, selectedLevel]);
+  }, [bestScore]);
 
   const handleSelectControlScheme = useCallback((scheme: MobileControlScheme) => {
     setControlScheme(scheme);
@@ -562,15 +578,19 @@ export default function App() {
     setControlsMenuOpen(false);
     setPlayMode(false);
     setPilotMode('auto');
+    setSelectedLevel(1);
+    setLevelRequest(null);
     setHudStats((prev) => ({
       score: 0,
       bestScore: Math.max(prev.bestScore, bestScore),
       destroyedCount: 0,
       wave: 1,
+      wavePhase: 'active',
       bannerText: '',
       bannerSubtext: '',
       weapon: null,
       weaponTimeRemaining: 0,
+      hasPowerDrop: false,
     }));
     if (thrustBarRef.current) {
       thrustBarRef.current.style.transform = 'scaleX(0)';
@@ -672,6 +692,7 @@ export default function App() {
         playMode={playMode}
         initialBestScore={bestScore}
         selectedLevel={selectedLevel}
+        levelRequest={levelRequest}
         touchInputRef={touchInputRef}
         shipScreenPosRef={shipScreenPosRef}
         hapticsEnabled={isTouchDevice || forceTouchControls}
@@ -722,10 +743,7 @@ export default function App() {
           />
         </main>
 
-        <HostingDrawer
-          onExportAppsJs={handleExportAppsJs}
-          onOpenManage={openManageList}
-        />
+        <AiSection />
         <AboutFooter />
       </div>
 
@@ -760,7 +778,12 @@ export default function App() {
                       aria-label="Select difficulty level"
                       data-testid="hud-wave"
                       value={selectedLevel}
-                      onChange={(event) => setSelectedLevel(Number(event.target.value))}
+                      onChange={(event) => {
+                        const nextLevel = Number(event.target.value);
+                        handleRequestLevel(nextLevel);
+                        // Release focus immediately so WASD/Arrows/Space keep flying the ship
+                        event.currentTarget.blur();
+                      }}
                       className="pointer-events-auto rounded border border-[#2E4054] bg-[#0D1218] px-1 py-0.5 text-[#38BDF8] font-semibold tabular-nums cursor-pointer"
                     >
                       {Array.from({ length: MAX_DIFFICULTY_LEVEL }, (_, index) => (
@@ -792,10 +815,17 @@ export default function App() {
                 </div>
                 <div className="flex items-center justify-between gap-2 font-mono text-[9px] sm:text-[10px] tracking-widest">
                   <span className="text-[#8FA4BA]">WEAPON</span>
-                  <span data-testid="hud-weapon" className="text-[#FDE68A]">
-                    {hudStats.weapon
-                      ? `${hudStats.weapon.toUpperCase()} · ${Math.ceil(hudStats.weaponTimeRemaining)}s`
-                      : 'STANDARD'}
+                  <span className="flex items-center gap-1.5">
+                    {hudStats.hasPowerDrop && !hudStats.weapon && (
+                      <span className="text-[#F59E0B] animate-pulse text-[8px] sm:text-[9px]">
+                        THRUST TO GRAB
+                      </span>
+                    )}
+                    <span data-testid="hud-weapon" className="text-[#FDE68A]">
+                      {hudStats.weapon
+                        ? `${hudStats.weapon.toUpperCase()} · ${Math.ceil(hudStats.weaponTimeRemaining)}s`
+                        : 'STANDARD'}
+                    </span>
                   </span>
                 </div>
               </div>
@@ -811,7 +841,7 @@ export default function App() {
               </button>
             </div>
 
-            <div className="pointer-events-auto flex items-center justify-start sm:justify-end gap-1.5 w-full sm:w-auto flex-nowrap">
+            <div className="pointer-events-auto relative flex items-center justify-start sm:justify-end gap-1.5 w-full sm:w-auto flex-nowrap">
               <div className="flex items-center gap-1.5">
                 <button
                   type="button"
@@ -873,7 +903,7 @@ export default function App() {
                   Music {musicEnabled && MUSIC_TRACKS.length > 0 ? 'ON' : 'OFF'}
                 </button>
 
-                <div ref={controlsMenuRef} className="relative">
+                <div ref={controlsMenuRef} className="sm:relative">
                   <button
                     type="button"
                     data-testid="controls-menu-trigger"
@@ -899,7 +929,7 @@ export default function App() {
                     <div
                       role="menu"
                       data-testid="controls-menu-popover"
-                      className="fixed sm:absolute right-3 sm:right-0 top-[102px] sm:top-full sm:mt-2 w-[264px] rounded-xl border border-[#2E4054] bg-[#0D1218]/96 p-2 shadow-[0_18px_40px_rgba(0,0,0,0.65)] z-50"
+                      className="absolute left-0 sm:left-auto sm:right-0 top-full mt-2 w-[min(264px,calc(100vw-1.5rem))] rounded-xl border border-[#2E4054] bg-[#0D1218]/96 p-2 shadow-[0_18px_40px_rgba(0,0,0,0.65)] z-50"
                     >
                       <div className="px-2 pt-1 pb-1.5 flex items-center justify-between border-b border-[#1E2A38]">
                         <span className="font-mono text-[10px] tracking-[0.16em] text-[#8FA4BA]">
@@ -1012,9 +1042,11 @@ export default function App() {
           {hudStats.bannerText && (
             <div
               data-testid="wave-banner"
-              className="fixed inset-x-0 top-[20%] flex flex-col items-center justify-center pointer-events-none select-none z-10"
+              className={`fixed inset-x-0 top-[20%] flex flex-col items-center justify-center select-none z-10 ${
+                hudStats.wavePhase === 'complete' ? 'pointer-events-auto' : 'pointer-events-none'
+              }`}
             >
-              <div className="px-6 py-2.5 rounded-lg bg-[#0D1218]/84 border border-[#1E2A38]/85 text-center">
+              <div className="px-6 py-3 rounded-lg bg-[#0D1218]/90 border border-[#1E2A38]/90 text-center">
                 <p className="font-display text-2xl sm:text-3xl font-bold tracking-[0.22em] text-[#F2F6FA]">
                   {hudStats.bannerText}
                 </p>
@@ -1022,6 +1054,26 @@ export default function App() {
                   <p className="mt-1 font-mono text-[10px] sm:text-xs tracking-[0.2em] text-[#F59E0B]">
                     {hudStats.bannerSubtext}
                   </p>
+                )}
+                {hudStats.wavePhase === 'complete' && (
+                  <div className="mt-3 flex items-center justify-center gap-2">
+                    <button
+                      type="button"
+                      data-testid="play-again-btn"
+                      onClick={() => handleRequestLevel(1)}
+                      className="px-3 py-1.5 rounded-md bg-[#F59E0B] hover:bg-[#FBBF24] text-[#0D1218] font-mono text-[11px] font-semibold tracking-wider transition-colors cursor-pointer"
+                    >
+                      PLAY AGAIN
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="replay-max-btn"
+                      onClick={() => handleRequestLevel(MAX_DIFFICULTY_LEVEL)}
+                      className="px-3 py-1.5 rounded-md bg-[#16202C] hover:bg-[#1E2A38] border border-[#2E4054] text-[#E8DFCE] font-mono text-[11px] font-medium tracking-wider transition-colors cursor-pointer"
+                    >
+                      REPLAY LV {MAX_DIFFICULTY_LEVEL}
+                    </button>
+                  </div>
                 )}
               </div>
             </div>
