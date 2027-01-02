@@ -1,3 +1,4 @@
+import type { RefObject } from 'react';
 import { ArrowDownRight, ExternalLink, Play } from 'lucide-react';
 import { DOMAIN_NAME, GITHUB_PROFILE_URL, GITHUB_USERNAME } from '../utils/appCatalog';
 
@@ -6,6 +7,7 @@ interface HeroProps {
   publishedCount: number;
   bestScore: number;
   onEnterPlayMode: () => void;
+  viewfinderRef?: RefObject<HTMLButtonElement | null>;
 }
 
 export function Hero({
@@ -13,6 +15,7 @@ export function Hero({
   publishedCount,
   bestScore,
   onEnterPlayMode,
+  viewfinderRef,
 }: HeroProps) {
   return (
     <section
@@ -34,10 +37,16 @@ export function Hero({
               <span aria-hidden="true" className="mx-1.5 text-[#3B4C61]">·</span>{' '}
               Indie Arcade &amp; AI Lab
             </p>
-            <h1 className="font-display text-[clamp(2.4rem,4.5vw,3.9rem)] font-bold leading-[1.06] tracking-[-0.03em] text-[#F2F6FA] [text-wrap:balance]">
+            <h1
+              data-explore-text="hero-heading"
+              className="font-display text-[clamp(2.4rem,4.5vw,3.9rem)] font-bold leading-[1.06] tracking-[-0.03em] text-[#F2F6FA] [text-wrap:balance]"
+            >
               Small games, <span className="whitespace-nowrap">ink-wash</span> worlds, and playful AI tools.
             </h1>
-            <p className="mt-5 text-base lg:text-[17px] leading-[1.68] text-[#9BB0C5] max-w-[52ch]">
+            <p
+              data-explore-text="hero-lead"
+              className="mt-5 text-base lg:text-[17px] leading-[1.68] text-[#9BB0C5] max-w-[52ch]"
+            >
               Pilot the live vector-thrust skirmish running behind this page, or explore published games, winter prototypes, and experiments built in Google AI Studio.
             </p>
             <div className="mt-8 flex flex-wrap items-center gap-4">
@@ -71,9 +80,11 @@ export function Hero({
 
           <div className="lg:col-span-6 flex">
             <button
+              ref={viewfinderRef}
               type="button"
               onClick={onEnterPlayMode}
               data-testid="hero-live-viewfinder"
+              data-no-explore="true"
               aria-label="Launch fullscreen vector-thrust skirmish arcade game"
               className="group relative w-full min-h-[260px] lg:min-h-[320px] rounded-2xl border border-[#243040] hover:border-[#F59E0B]/60 bg-[#0D1218]/22 backdrop-blur-[0.5px] overflow-hidden text-left flex flex-col justify-between p-5 sm:p-6 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F59E0B]"
             >
@@ -85,7 +96,11 @@ export function Hero({
 
               <div className="relative z-10 flex items-center justify-between gap-3">
                 <span className="inline-flex items-center gap-2 font-mono text-[11px] tracking-[0.12em] uppercase text-[#FDE68A] bg-[#0D1218]/65 border border-[#243040]/80 rounded-md px-2.5 py-1">
-                  <span aria-hidden="true" className="w-1.5 h-1.5 rounded-full bg-[#F59E0B]" />
+                  <span
+                    aria-hidden="true"
+                    data-testid="viewfinder-dot"
+                    className="w-1.5 h-1.5 rounded-full bg-[#F59E0B] transition-colors"
+                  />
                   Live Canvas
                 </span>
                 {bestScore > 0 && (

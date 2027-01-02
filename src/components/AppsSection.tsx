@@ -5,6 +5,7 @@ import {
   FILTER_CATEGORIES,
   GITHUB_PROFILE_URL,
   countByCategory,
+  getAppStableId,
   getLinkLabel,
 } from '../utils/appCatalog';
 import { getNextTabIndex } from '../utils/uiHelpers';
@@ -68,7 +69,10 @@ export function AppsSection({
     <section id="catalog" className="max-w-6xl mx-auto px-6 py-14 lg:py-20">
       <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 pb-7 border-b border-[#1E2A38]">
         <div>
-          <h2 className="font-display text-3xl lg:text-4xl font-semibold tracking-[-0.02em] text-[#F2F6FA]">
+          <h2
+            data-explore-text="workbench-heading"
+            className="font-display text-3xl lg:text-4xl font-semibold tracking-[-0.02em] text-[#F2F6FA]"
+          >
             The Workbench
           </h2>
           <p className="mt-1.5 text-[15px] text-[#9BB0C5]">
@@ -213,7 +217,10 @@ export function AppsSection({
                   </span>
                 </div>
 
-                <h3 className="mt-3 font-display text-xl font-semibold tracking-[-0.02em] text-[#F2F6FA]">
+                <h3
+                  data-explore-text={`workbench-title-${getAppStableId(app)}`}
+                  className="mt-3 font-display text-xl font-semibold tracking-[-0.02em] text-[#F2F6FA]"
+                >
                   <button
                     type="button"
                     onClick={() => onSelectApp(app)}

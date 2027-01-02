@@ -203,6 +203,27 @@ export function getCatalogSignature(apps: PortfolioApp[]): string {
   return `${apps.length}-${hash.toString(16)}`;
 }
 
+/**
+ * Generates a stable, index-independent identifier derived from project data
+ * so DOM exploration targets do not remap when lists are filtered or searched.
+ */
+export function getAppStableId(
+  app: Pick<PortfolioApp, 'name' | 'category' | 'link'>
+): string {
+  const rawSlug = app.name
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+  const slug = rawSlug || 'app';
+  const signature = `${app.name.trim().toLowerCase()}|${app.category.trim().toLowerCase()}|${app.link.trim().toLowerCase()}`;
+  let hash = 5381;
+  for (let i = 0; i < signature.length; i += 1) {
+    hash = ((hash << 5) + hash + signature.charCodeAt(i)) >>> 0;
+  }
+  return `${slug}-${hash.toString(36)}`;
+}
+
 export function getLinkLabel(url: string): string {
   if (!url.trim()) return 'GitHub Profile';
   try {

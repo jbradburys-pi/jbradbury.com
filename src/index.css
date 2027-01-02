@@ -36,12 +36,73 @@
     animation: subtle-drift 6.5s ease-in-out infinite;
   }
 
+  [data-testid="spotlight-card"][data-scan-active="card"] {
+    border-color: rgba(245, 158, 11, calc(0.38 * var(--scan-alpha, 0) + 0.14));
+  }
+
+  [data-testid="spotlight-card"][data-scan-active="card"]::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    z-index: 1;
+    border-radius: inherit;
+    background: radial-gradient(
+      240px circle at var(--scan-x, 50%) var(--scan-y, 50%),
+      rgba(251, 191, 36, calc(0.115 * var(--scan-alpha, 0))),
+      rgba(245, 158, 11, calc(0.03 * var(--scan-alpha, 0))) 48%,
+      transparent 74%
+    );
+  }
+
+  [data-explore-text][data-scan-active="text"] {
+    border-radius: 0.5rem;
+    background-image: radial-gradient(
+      175px circle at var(--scan-x, 50%) var(--scan-y, 50%),
+      rgba(251, 191, 36, calc(0.105 * var(--scan-alpha, 0))),
+      transparent 72%
+    );
+  }
+
+  [data-testid="hero-live-viewfinder"][data-pulse-accent="amber"] {
+    border-color: rgba(251, 191, 36, 0.55);
+  }
+
+  [data-testid="hero-live-viewfinder"][data-pulse-accent="emerald"] {
+    border-color: rgba(52, 211, 153, 0.62);
+  }
+
+  [data-testid="hero-live-viewfinder"][data-pulse-accent="emerald"] [data-testid="viewfinder-dot"] {
+    background-color: #34D399;
+  }
+
+  [data-testid="hero-live-viewfinder"][data-pulse-accent="rose"] {
+    border-color: rgba(251, 113, 133, 0.62);
+  }
+
+  [data-testid="hero-live-viewfinder"][data-pulse-accent="rose"] [data-testid="viewfinder-dot"] {
+    background-color: #FB7185;
+  }
+
+  [data-testid="hero-live-viewfinder"][data-pulse-accent="cyan"] {
+    border-color: rgba(56, 189, 248, 0.56);
+  }
+
+  [data-testid="hero-live-viewfinder"][data-pulse-accent="cyan"] [data-testid="viewfinder-dot"] {
+    background-color: #38BDF8;
+  }
+
   @media (prefers-reduced-motion: reduce) {
     html {
       scroll-behavior: auto;
     }
     .animate-subtle-drift {
       animation: none;
+    }
+    [data-testid="spotlight-card"][data-scan-active="card"]::after,
+    [data-explore-text][data-scan-active="text"] {
+      display: none !important;
+      background-image: none !important;
     }
     *, *::before, *::after {
       animation-duration: 0.01ms !important;

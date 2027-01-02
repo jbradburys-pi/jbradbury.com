@@ -10,9 +10,21 @@ import { MobileControlsOverlay } from './components/MobileControlsOverlay';
 import {
   SkirmishCanvas,
   type ArcadeHudStats,
+  type ExplorationInputBridge,
   type GamepadStatusInfo,
   type LevelRequest,
 } from './components/SkirmishCanvas';
+import {
+  clearViewfinderPulse,
+  collectExplorationGeometry,
+  createViewfinderPulseState,
+  evaluateExplorePointerUp,
+  isEligibleExploreClickTarget,
+  triggerViewfinderPulse,
+  type ElementLike,
+  type ExplorePointerDownCandidate,
+  type ViewfinderPulseState,
+} from './utils/domExploration';
 import { SpotlightSection } from './components/SpotlightSection';
 import {
   SID_DEFAULT_VOLUME_PERCENT,
@@ -252,8 +264,34 @@ export default function App() {
     hasPowerDrop: false,
   }));
   const playModeRef = useRef<boolean>(false);
+  const pilotModeRef = useRef<PilotMode>(pilotMode);
+  const fxEnabledRef = useRef<boolean>(fxEnabled);
+  const [prefersReducedMotion, setPrefersReducedMotion] = useState<boolean>(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false;
+    return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  });
+  const reducedMotionRef = useRef<boolean>(prefersReducedMotion);
+  reducedMotionRef.current = prefersReducedMotion;
+  fxEnabledRef.current = fxEnabled;
+  pilotModeRef.current = pilotMode;
+
   const touchInputRef = useRef<ManualInput>(createEmptyManualInput());
   const shipScreenPosRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
+  const scrollYRef = useRef<number>(typeof window !== 'undefined' ? window.scrollY : 0);
+  const explorationInputRef = useRef<ExplorationInputBridge>({
+    geometry: null,
+    pointer: {
+      x: 0,
+      y: 0,
+      active: false,
+      isFinePointer: false,
+      movedSinceMs: 0,
+    },
+    pendingClick: null,
+  });
+  const clickIdCounterRef = useRef<number>(0);
+  const heroViewfinderRef = useRef<HTMLButtonElement | null>(null);
+  const viewfinderPulseStateRef = useRef<ViewfinderPulseState>(createViewfinderPulseState());
   const thrustBarRef = useRef<HTMLDivElement | null>(null);
   const controlsMenuRef = useRef<HTMLDivElement | null>(null);
   const audioMenuRef = useRef<HTMLDivElement | null>(null);
@@ -307,7 +345,9 @@ export default function App() {
   useEffect(() => {
     if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
     const mq = window.matchMedia('(prefers-reduced-motion: reduce)');
+    setPrefersReducedMotion(mq.matches);
     const handleChange = (event: MediaQueryListEvent) => {
+      setPrefersReducedMotion(event.matches);
       try {
         const stored = window.localStorage.getItem(FX_STORAGE_KEY);
         if (stored !== 'on' && stored !== 'off') {
@@ -669,15 +709,49 @@ export default function App() {
   const handleAudioStep = useCallback((events: StepEvents, sim: SkirmishState) => {
     const allowSound = playModeRef.current || sim.mode === 'manual';
     sfxEngineRef.current?.processStepEvents(events, allowSound);
+
+    if (!playModeRef.current && fxEnabledRef.current && !reducedMotionRef.current) {
+      const accent = events.playerGrazed
+        ? 'rose'
+        : events.enemyDestroyed
+        ? 'emerald'
+        : events.droneWarped
+        ? 'cyan'
+        : events.enemyHit || events.playerFired
+        ? 'amber'
+        : null;
+      if (accent) {
+        triggerViewfinderPulse(
+          heroViewfinderRef.current,
+          accent,
+          performance.now(),
+          viewfinderPulseStateRef.current,
+          false
+        );
+      }
+    }
   }, []);
 
   useEffect(() => {
     playModeRef.current = playMode;
     document.body.style.overflow = playMode ? 'hidden' : '';
+    if (playMode) {
+      explorationInputRef.current.pendingClick = null;
+      explorationInputRef.current.pointer.active = false;
+      clearViewfinderPulse(heroViewfinderRef.current, viewfinderPulseStateRef.current);
+    }
     return () => {
       document.body.style.overflow = '';
     };
   }, [playMode]);
+
+  useEffect(() => {
+    pilotModeRef.current = pilotMode;
+    if (pilotMode === 'manual') {
+      explorationInputRef.current.pendingClick = null;
+      explorationInputRef.current.pointer.active = false;
+    }
+  }, [pilotMode]);
 
   const handleHudStatsChange = useCallback((stats: ArcadeHudStats) => {
     setHudStats(stats);
@@ -922,6 +996,194 @@ export default function App() {
     if (realIndex !== -1) setSelectedIndex(realIndex);
   };
 
+  const anyModalOpen = selectedIndex !== null || manageOpen;
+  const anyModalOpenRef = useRef<boolean>(anyModalOpen);
+  anyModalOpenRef.current = anyModalOpen;
+
+  // Cache viewport-relative HTML geometry outside requestAnimationFrame, refreshing on resize/scroll/mutations
+  useEffect(() => {
+    if (typeof window === 'undefined' || !fxEnabled || playMode || prefersReducedMotion) {
+      explorationInputRef.current.geometry = null;
+      return;
+    }
+
+    let refreshTimer = 0;
+    const measureNow = () => {
+      const vw = Math.round(window.visualViewport?.width ?? window.innerWidth);
+      const vh = Math.round(window.visualViewport?.height ?? window.innerHeight);
+      scrollYRef.current = window.scrollY;
+      explorationInputRef.current.geometry = collectExplorationGeometry(vw, vh, window.scrollY);
+    };
+
+    const scheduleMeasure = (delayMs: number) => {
+      window.clearTimeout(refreshTimer);
+      refreshTimer = window.setTimeout(measureNow, delayMs);
+    };
+
+    const rafInit = window.requestAnimationFrame(measureNow);
+
+    const handleScroll = () => {
+      scrollYRef.current = window.scrollY;
+      scheduleMeasure(150);
+    };
+
+    const handleResize = () => {
+      scrollYRef.current = window.scrollY;
+      scheduleMeasure(120);
+    };
+
+    window.addEventListener('scroll', handleScroll, { passive: true });
+    window.addEventListener('resize', handleResize, { passive: true });
+    window.addEventListener('orientationchange', handleResize, { passive: true });
+
+    let observer: MutationObserver | null = null;
+    if (typeof MutationObserver !== 'undefined') {
+      const observedRoots = [
+        document.querySelector('main'),
+        document.querySelector('#ai-section'),
+      ].filter((node): node is Element => Boolean(node));
+      if (observedRoots.length > 0) {
+        observer = new MutationObserver(() => {
+          scheduleMeasure(180);
+        });
+        for (const root of observedRoots) {
+          observer.observe(root, { childList: true, subtree: true });
+        }
+      }
+    }
+
+    return () => {
+      window.cancelAnimationFrame(rafInit);
+      window.clearTimeout(refreshTimer);
+      window.removeEventListener('scroll', handleScroll);
+      window.removeEventListener('resize', handleResize);
+      window.removeEventListener('orientationchange', handleResize);
+      observer?.disconnect();
+    };
+  }, [fxEnabled, playMode, prefersReducedMotion, apps, filteredApps.length, activeCategory, query]);
+
+  // Document-level pointer curiosity + click-to-investigate (never hijacks canvas pointer-events)
+  useEffect(() => {
+    const viewfinderEl = heroViewfinderRef.current;
+    const pulseState = viewfinderPulseStateRef.current;
+
+    if (typeof window === 'undefined' || !fxEnabled || playMode || prefersReducedMotion) {
+      explorationInputRef.current.pendingClick = null;
+      explorationInputRef.current.pointer.active = false;
+      clearViewfinderPulse(viewfinderEl, pulseState);
+      return;
+    }
+
+    const activePointers = new Set<number>();
+    let lastMoveTrackMs = 0;
+    let downCandidate: ExplorePointerDownCandidate | null = null;
+
+    const hasModalOpen = () =>
+      anyModalOpenRef.current || Boolean(document.querySelector('[role="dialog"][aria-modal="true"]'));
+
+    const handlePointerMove = (event: PointerEvent) => {
+      if (playModeRef.current || pilotModeRef.current === 'manual' || event.pointerType !== 'mouse') {
+        return;
+      }
+      const now = performance.now();
+      if (now - lastMoveTrackMs < 50) return;
+      lastMoveTrackMs = now;
+      explorationInputRef.current.pointer = {
+        x: event.clientX,
+        y: event.clientY,
+        active: !hasModalOpen(),
+        isFinePointer: true,
+        movedSinceMs: now,
+      };
+    };
+
+    const handlePointerLeave = () => {
+      explorationInputRef.current.pointer.active = false;
+    };
+
+    const handlePointerDown = (event: PointerEvent) => {
+      activePointers.add(event.pointerId);
+      if (activePointers.size > 1 || !event.isPrimary) {
+        downCandidate = null;
+        return;
+      }
+      if (playModeRef.current || pilotModeRef.current === 'manual' || hasModalOpen()) {
+        downCandidate = null;
+        return;
+      }
+      if (event.pointerType === 'mouse' && event.button !== 0) {
+        downCandidate = null;
+        return;
+      }
+      if (event.pointerType !== 'mouse') {
+        explorationInputRef.current.pointer.active = false;
+      }
+      const eligible = isEligibleExploreClickTarget(event.target as ElementLike | null);
+      downCandidate = {
+        pointerId: event.pointerId,
+        x: event.clientX,
+        y: event.clientY,
+        scrollY: window.scrollY,
+        time: performance.now(),
+        eligible,
+      };
+    };
+
+    const handlePointerUp = (event: PointerEvent) => {
+      activePointers.delete(event.pointerId);
+      const down = downCandidate;
+      downCandidate = null;
+      const selectedText = window.getSelection?.()?.toString() ?? '';
+      const allowed = evaluateExplorePointerUp({
+        down,
+        pointerId: event.pointerId,
+        isPrimary: event.isPrimary,
+        remainingActivePointers: activePointers.size,
+        pointerType: event.pointerType,
+        button: event.button,
+        clientX: event.clientX,
+        clientY: event.clientY,
+        scrollY: window.scrollY,
+        time: performance.now(),
+        selectedText,
+        playMode: playModeRef.current,
+        manualPilot: pilotModeRef.current === 'manual',
+        modalOpen: hasModalOpen(),
+        target: event.target as ElementLike | null,
+      });
+      if (!allowed) return;
+
+      clickIdCounterRef.current += 1;
+      explorationInputRef.current.pendingClick = {
+        id: clickIdCounterRef.current,
+        x: event.clientX,
+        y: event.clientY,
+      };
+    };
+
+    const handlePointerCancel = (event: PointerEvent) => {
+      activePointers.delete(event.pointerId);
+      downCandidate = null;
+    };
+
+    window.addEventListener('pointermove', handlePointerMove, { passive: true });
+    document.addEventListener('pointerleave', handlePointerLeave);
+    window.addEventListener('blur', handlePointerLeave);
+    document.addEventListener('pointerdown', handlePointerDown, { passive: true });
+    document.addEventListener('pointerup', handlePointerUp, { passive: true });
+    document.addEventListener('pointercancel', handlePointerCancel, { passive: true });
+
+    return () => {
+      clearViewfinderPulse(viewfinderEl, pulseState);
+      window.removeEventListener('pointermove', handlePointerMove);
+      document.removeEventListener('pointerleave', handlePointerLeave);
+      window.removeEventListener('blur', handlePointerLeave);
+      document.removeEventListener('pointerdown', handlePointerDown);
+      document.removeEventListener('pointerup', handlePointerUp);
+      document.removeEventListener('pointercancel', handlePointerCancel);
+    };
+  }, [fxEnabled, playMode, prefersReducedMotion]);
+
   return (
     <div className="relative min-h-screen flex flex-col text-[#F2F6FA]">
       <SkirmishCanvas
@@ -934,6 +1196,9 @@ export default function App() {
         levelRequest={levelRequest}
         touchInputRef={touchInputRef}
         shipScreenPosRef={shipScreenPosRef}
+        explorationInputRef={explorationInputRef}
+        scrollYRef={scrollYRef}
+        reducedMotion={prefersReducedMotion}
         hapticsEnabled={isTouchDevice || forceTouchControls}
         onExitPlayMode={handleExitPlayMode}
         onHudStatsChange={handleHudStatsChange}
@@ -978,6 +1243,7 @@ export default function App() {
             publishedCount={publishedApps.length}
             bestScore={bestScore}
             onEnterPlayMode={handleEnterPlayMode}
+            viewfinderRef={heroViewfinderRef}
           />
           <SpotlightSection apps={spotlightApps} onSelectApp={handleSelectApp} />
           <AppsSection

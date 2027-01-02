@@ -2,6 +2,7 @@ import { ArrowUpRight, ExternalLink } from 'lucide-react';
 import type { PortfolioApp } from '../types';
 import {
   GITHUB_PROFILE_URL,
+  getAppStableId,
   getAppVisualTheme,
   getLinkLabel,
 } from '../utils/appCatalog';
@@ -19,7 +20,10 @@ export function SpotlightSection({ apps, onSelectApp }: SpotlightSectionProps) {
     <section id="spotlight" className="max-w-6xl mx-auto px-6 pt-16 pb-8 lg:pt-20">
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3 pb-7 border-b border-[#1E2A38]">
         <div>
-          <h2 className="font-display text-3xl lg:text-4xl font-semibold tracking-[-0.02em] text-[#F2F6FA]">
+          <h2
+            data-explore-text="spotlight-heading"
+            className="font-display text-3xl lg:text-4xl font-semibold tracking-[-0.02em] text-[#F2F6FA]"
+          >
             Published Spotlight
           </h2>
           <p className="mt-1.5 text-[15px] text-[#9BB0C5]">
@@ -60,9 +64,10 @@ export function SpotlightSection({ apps, onSelectApp }: SpotlightSectionProps) {
 
           return (
             <article
-              key={`spotlight-${app.name}-${index}`}
+              key={`spotlight-${getAppStableId(app)}-${index}`}
               data-testid="spotlight-card"
-              className="group flex flex-col bg-[#131B24] border border-[#243040] rounded-2xl overflow-hidden transition-colors duration-200 hover:border-[#3A4D63]"
+              data-explore-card={`spotlight-${getAppStableId(app)}`}
+              className="relative group flex flex-col bg-[#131B24] border border-[#243040] rounded-2xl overflow-hidden transition-colors duration-200 hover:border-[#3A4D63]"
             >
               <button
                 type="button"

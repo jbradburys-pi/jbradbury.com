@@ -1,3 +1,12 @@
+import {
+  createInitialExplorationState,
+  resetExplorationState,
+  stepExplorationController,
+  type ExplorationState,
+  type ExplorationStepResult,
+  type ExplorationWorldContext,
+} from './explorationController';
+
 export interface Vec2 {
   x: number;
   y: number;
@@ -243,6 +252,7 @@ export interface SkirmishState {
   respawnTimers: number[];
   stars: StarDot[];
   waveCooldown: number;
+  exploration: ExplorationState;
 }
 
 export const FX_STORAGE_KEY = 'jbradbury_fx_enabled_v1';
@@ -786,6 +796,9 @@ export function startPlaySession(
   state.shards = [];
   state.sparks = [];
   state.respawnTimers = [];
+  resetExplorationState(state.exploration, Math.random, true);
+  state.exploration.ripples = [];
+  state.exploration.ambientEvent = null;
 
   spawnAsteroidsForMode(state, true, rng);
   beginWave(state, initialLevel, rng);
@@ -851,6 +864,8 @@ export function exitPlaySession(
   state.shards = [];
   state.respawnTimers = [];
   state.waveCooldown = 0.8;
+  resetExplorationState(state.exploration, Math.random, true);
+  state.exploration.ripples = [];
   spawnAsteroidsForMode(state, false, rng);
 }
 
@@ -913,6 +928,7 @@ export function createInitialSkirmishState(
     respawnTimers: [],
     stars: buildStars(safeW, safeH, rng),
     waveCooldown: 0.9,
+    exploration: createInitialExplorationState(),
   };
 
   spawnAsteroidsForMode(state, false, rng);
@@ -1272,7 +1288,8 @@ function updatePlayer(
   dt: number,
   rng: () => number,
   manualInput?: ManualInput,
-  events?: StepEvents
+  events?: StepEvents,
+  explorationContext?: ExplorationWorldContext
 ): void {
   const { player, anchors, drones, projectiles } = state;
   player.evadeCooldown = Math.max(0, player.evadeCooldown - dt);
@@ -1313,6 +1330,22 @@ function updatePlayer(
   state.manualBlend += (targetBlend - state.manualBlend) * Math.min(1, dt * blendRate);
   const autoWeight = Math.max(0, 1 - state.manualBlend);
 
+  const hasCombatThreat = drones.some(
+    (dr) => dr.phase === 'telegraph' || dr.phase === 'engage'
+  );
+  const explorationResult: ExplorationStepResult | null = explorationContext
+    ? stepExplorationController(
+        state.exploration,
+        { x: player.x, y: player.y },
+        player.angle,
+        state.mode,
+        hasCombatThreat,
+        explorationContext,
+        dt,
+        rng
+      )
+    : null;
+
   const anchor = anchors[player.anchorIndex] ?? { x: state.width * 0.1, y: state.height * 0.3 };
   const dToAnchor = dist(player.x, player.y, anchor.x, anchor.y);
 
@@ -1325,14 +1358,30 @@ function updatePlayer(
   let ay = 0;
 
   if (autoWeight > 0.01) {
-    // Gentle spring/thrust pull toward active outer-margin patrol anchor
-    const target = anchors[player.anchorIndex] ?? anchor;
-    const dx = target.x - player.x;
-    const dy = target.y - player.y;
-    const d = Math.hypot(dx, dy) || 1;
-    const springK = 0.85;
-    ax += ((dx / d) * Math.min(72, d * springK)) * autoWeight;
-    ay += ((dy / d) * Math.min(72, d * springK)) * autoWeight;
+    if (explorationResult?.desiredWaypoint && state.mode === 'auto') {
+      // Steer smoothly toward the exploration target using existing acceleration physics
+      const wp = explorationResult.desiredWaypoint;
+      const dx = wp.x - player.x;
+      const dy = wp.y - player.y;
+      const d = Math.hypot(dx, dy) || 1;
+      const speedMult = explorationResult.speedMultiplier;
+      const maxAccel = (explorationResult.arrivalDamping ? 76 : 94) * speedMult;
+      const springK = explorationResult.arrivalDamping ? 1.45 : 0.95 * speedMult;
+      const pull = Math.min(maxAccel, d * springK);
+      ax += ((dx / d) * pull + explorationResult.avoidanceForce.x * 0.55) * autoWeight;
+      ay += ((dy / d) * pull + explorationResult.avoidanceForce.y * 0.55) * autoWeight;
+    } else {
+      // Gentle spring/thrust pull toward active outer-margin patrol anchor + soft card avoidance
+      const target = anchors[player.anchorIndex] ?? anchor;
+      const dx = target.x - player.x;
+      const dy = target.y - player.y;
+      const d = Math.hypot(dx, dy) || 1;
+      const springK = 0.85;
+      const avoidX = explorationResult ? explorationResult.avoidanceForce.x * 0.72 : 0;
+      const avoidY = explorationResult ? explorationResult.avoidanceForce.y * 0.72 : 0;
+      ax += ((dx / d) * Math.min(72, d * springK) + avoidX) * autoWeight;
+      ay += ((dy / d) * Math.min(72, d * springK) + avoidY) * autoWeight;
+    }
 
     // Subtle evasive boost in autopilot if an incoming drone plasma bolt passes close
     if (state.mode === 'auto' && player.evadeCooldown <= 0) {
@@ -1454,13 +1503,23 @@ function updatePlayer(
   // Integrate velocity with soft space drag (gentler damping in manual for weighty inertia)
   player.vx += ax * dt;
   player.vy += ay * dt;
-  const damping = Math.exp((state.mode === 'manual' ? -0.92 : -1.55) * dt);
+  const arrivalBrake =
+    state.mode === 'auto' && explorationResult?.arrivalDamping ? -2.75 : -1.55;
+  const damping = Math.exp((state.mode === 'manual' ? -0.92 : arrivalBrake) * dt);
   player.vx *= damping;
   player.vy *= damping;
 
   const easedCharge = player.thrustCharge * player.thrustCharge;
+  const exploreMaxSpeed =
+    explorationResult?.focused && player.evadeTimer <= 0
+      ? Math.max(38, Math.min(142, 92 * explorationResult.speedMultiplier))
+      : 92;
   const maxSpeed =
-    state.mode === 'manual' ? 235 + 115 * easedCharge : player.evadeTimer > 0 ? 185 : 92;
+    state.mode === 'manual'
+      ? 235 + 115 * easedCharge
+      : player.evadeTimer > 0
+      ? 185
+      : exploreMaxSpeed;
   const speed = Math.hypot(player.vx, player.vy);
   if (speed > maxSpeed) {
     const s = maxSpeed / speed;
@@ -1502,8 +1561,12 @@ function updatePlayer(
       player.aimHoldTimer = 0.42;
       firePlayerBurst(state, aimAngle, 1, false);
       player.fireCooldown = randRange(rng, 1.1, 1.75);
-    } else if (player.aimHoldTimer <= 0 && speed > 8) {
-      player.targetAngle = Math.atan2(player.vy, player.vx);
+    } else if (player.aimHoldTimer <= 0) {
+      if (explorationResult && explorationResult.desiredLookAngle !== null) {
+        player.targetAngle = explorationResult.desiredLookAngle;
+      } else if (speed > 8) {
+        player.targetAngle = Math.atan2(player.vy, player.vx);
+      }
     }
 
     const angleDiff = normalizeAngle(player.targetAngle - player.angle);
@@ -2125,7 +2188,8 @@ export function stepSkirmishState(
   rawDt: number,
   rng: () => number = Math.random,
   manualInput?: ManualInput,
-  events?: StepEvents
+  events?: StepEvents,
+  explorationContext?: ExplorationWorldContext
 ): void {
   if (events) {
     events.playerFired = false;
@@ -2157,7 +2221,7 @@ export function stepSkirmishState(
     state.waveBannerTimer = Math.max(0, state.waveBannerTimer - dt);
   }
 
-  updatePlayer(state, dt, rng, manualInput, events);
+  updatePlayer(state, dt, rng, manualInput, events, explorationContext);
 
   if (state.fullscreenPlay) {
     state.respawnTimers.length = 0;

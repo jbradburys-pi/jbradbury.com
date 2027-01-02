@@ -90,6 +90,7 @@ export function AiSection() {
             </div>
             <h2
               id="ai-section-heading"
+              data-explore-text="ai-heading"
               className="font-display text-3xl lg:text-4xl font-semibold tracking-[-0.02em] text-[#F2F6FA]"
             >
               AI Skills Gallery
@@ -247,7 +248,10 @@ export function AiSection() {
         ) : (
           <>
             {/* Desktop gallery-style table */}
-            <div className="hidden md:block overflow-x-auto rounded-2xl border border-[#243040] bg-[#101720]">
+            <div
+              data-testid="ai-table-container"
+              className="hidden md:block overflow-x-auto rounded-2xl border border-[#243040] bg-[#101720]"
+            >
               <table className="w-full text-left border-collapse">
                 <thead>
                   <tr className="border-b border-[#243040] bg-[#131C26] font-mono text-[11px] uppercase tracking-[0.12em] text-[#8FA4BA]">
@@ -262,6 +266,7 @@ export function AiSection() {
                     <tr
                       key={skill.id}
                       data-testid={`skill-row-${skill.id}`}
+                      data-no-explore="true"
                       onClick={() => setSelectedSkill(skill)}
                       className="group hover:bg-[#16202C]/75 transition-colors cursor-pointer"
                     >
@@ -353,6 +358,7 @@ export function AiSection() {
                 <article
                   key={skill.id}
                   data-testid={`skill-card-${skill.id}`}
+                  data-no-explore="true"
                   onClick={() => setSelectedSkill(skill)}
                   className="rounded-xl border border-[#243040] bg-[#101720] p-5 flex flex-col gap-3 hover:border-[#F59E0B]/50 transition-colors cursor-pointer"
                 >

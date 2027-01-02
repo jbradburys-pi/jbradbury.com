@@ -37,6 +37,27 @@ import {
   type GamepadEdgeState,
   type GamepadLike,
 } from '../utils/gamepadControls';
+import {
+  clearScanIlluminationElement,
+  shiftRectsByScrollDelta,
+  syncHtmlScanIllumination,
+  type ActiveScanDomRef,
+  type CachedExplorationGeometry,
+} from '../utils/domExploration';
+import type {
+  ClickInvestigateCommand,
+  ExplorationWorldContext,
+  PointerActivitySnapshot,
+  RadarRippleVisual,
+  RareAmbientEvent,
+  ScanBeamVisual,
+} from '../utils/explorationController';
+
+export interface ExplorationInputBridge {
+  geometry: CachedExplorationGeometry | null;
+  pointer: PointerActivitySnapshot;
+  pendingClick: ClickInvestigateCommand | null;
+}
 
 export interface GamepadStatusInfo {
   connected: boolean;
@@ -71,6 +92,9 @@ interface SkirmishCanvasProps {
   levelRequest?: LevelRequest | null;
   touchInputRef?: MutableRefObject<ManualInput>;
   shipScreenPosRef?: MutableRefObject<{ x: number; y: number }>;
+  explorationInputRef?: MutableRefObject<ExplorationInputBridge>;
+  scrollYRef?: MutableRefObject<number>;
+  reducedMotion?: boolean;
   hapticsEnabled?: boolean;
   onExitPlayMode?: () => void;
   onHudStatsChange?: (stats: ArcadeHudStats) => void;
@@ -122,14 +146,160 @@ function drawMarginMarks(ctx: CanvasRenderingContext2D, w: number, h: number): v
   ctx.restore();
 }
 
-function drawStars(ctx: CanvasRenderingContext2D, state: SkirmishState): void {
+function drawStars(
+  ctx: CanvasRenderingContext2D,
+  state: SkirmishState,
+  scrollY: number,
+  enableParallax: boolean
+): void {
+  const minY = 66;
+  const spanY = Math.max(120, state.height - minY - 12);
+  const parallaxOffset = enableParallax && !state.fullscreenPlay ? scrollY * 0.05 : 0;
+
   for (const star of state.stars) {
     const twinkle = 0.65 + 0.35 * Math.sin(state.time * 1.15 + star.phase);
+    let y = star.y;
+    if (parallaxOffset !== 0) {
+      const shifted = (star.y - minY - parallaxOffset) % spanY;
+      y = minY + (shifted < 0 ? shifted + spanY : shifted);
+    }
     ctx.fillStyle = rgba(PALETTE.slate, star.baseAlpha * twinkle);
     ctx.beginPath();
-    ctx.arc(star.x, star.y, star.radius, 0, Math.PI * 2);
+    ctx.arc(star.x, y, star.radius, 0, Math.PI * 2);
     ctx.fill();
   }
+}
+
+function drawAmbientEvent(
+  ctx: CanvasRenderingContext2D,
+  ambient: RareAmbientEvent | null
+): void {
+  if (!ambient) return;
+  const progress = Math.max(0, Math.min(1, ambient.life / Math.max(0.1, ambient.maxLife)));
+  const fade = progress < 0.12 ? progress / 0.12 : progress > 0.85 ? (1 - progress) / 0.15 : 1;
+  if (fade <= 0.01) return;
+
+  ctx.save();
+  if (ambient.kind === 'comet') {
+    const ux = Math.cos(ambient.angle);
+    const uy = Math.sin(ambient.angle);
+    const tailX = ambient.x - ux * ambient.length;
+    const tailY = ambient.y - uy * ambient.length;
+    const grad = ctx.createLinearGradient(tailX, tailY, ambient.x, ambient.y);
+    grad.addColorStop(0, rgba(PALETTE.amber, 0));
+    grad.addColorStop(0.7, rgba(PALETTE.gold, 0.16 * fade));
+    grad.addColorStop(1, rgba(PALETTE.gold, 0.42 * fade));
+    ctx.strokeStyle = grad;
+    ctx.lineCap = 'round';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.moveTo(tailX, tailY);
+    ctx.lineTo(ambient.x, ambient.y);
+    ctx.stroke();
+
+    ctx.fillStyle = rgba(PALETTE.gold, 0.55 * fade);
+    ctx.beginPath();
+    ctx.arc(ambient.x, ambient.y, 1.5, 0, Math.PI * 2);
+    ctx.fill();
+  } else {
+    // Distant surveyor probe silhouette
+    ctx.translate(ambient.x, ambient.y);
+    ctx.rotate(ambient.angle);
+    ctx.strokeStyle = rgba(PALETTE.cyan, 0.34 * fade);
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(6, 0);
+    ctx.lineTo(0, -4);
+    ctx.lineTo(-6, 0);
+    ctx.lineTo(0, 4);
+    ctx.closePath();
+    ctx.stroke();
+
+    const blink = 0.4 + 0.6 * Math.abs(Math.sin(ambient.life * 4.5));
+    ctx.fillStyle = rgba(PALETTE.cyan, 0.55 * fade * blink);
+    ctx.beginPath();
+    ctx.arc(0, 0, 1.2, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
+function drawRadarRipples(
+  ctx: CanvasRenderingContext2D,
+  ripples: readonly RadarRippleVisual[]
+): void {
+  if (ripples.length === 0) return;
+  ctx.save();
+  for (const r of ripples) {
+    const t = Math.max(0, Math.min(1, r.age / Math.max(0.1, r.maxAge)));
+    const alpha = (1 - t) * (1 - t) * 0.48;
+    const radius = 6 + t * 34;
+
+    ctx.strokeStyle = rgba(PALETTE.amberCore, alpha);
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.arc(r.x, r.y, radius, 0, Math.PI * 2);
+    ctx.stroke();
+
+    if (t > 0.14) {
+      const t2 = (t - 0.14) / 0.86;
+      const innerR = 4 + t2 * 22;
+      ctx.strokeStyle = rgba(PALETTE.gold, (1 - t2) * 0.24);
+      ctx.lineWidth = 0.9;
+      ctx.beginPath();
+      ctx.arc(r.x, r.y, innerR, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+  }
+  ctx.restore();
+}
+
+function drawScanBeam(ctx: CanvasRenderingContext2D, beam: ScanBeamVisual): void {
+  if (!beam.active || beam.intensity <= 0.02) return;
+  const dx = beam.sweepX - beam.originX;
+  const dy = beam.sweepY - beam.originY;
+  const len = Math.hypot(dx, dy);
+  if (len < 12) return;
+
+  const ux = dx / len;
+  const uy = dy / len;
+  const px = -uy;
+  const py = ux;
+  const spread = beam.kind === 'click' ? 18 : 24;
+
+  const leftX = beam.sweepX + px * spread;
+  const leftY = beam.sweepY + py * spread;
+  const rightX = beam.sweepX - px * spread;
+  const rightY = beam.sweepY - py * spread;
+
+  ctx.save();
+  const grad = ctx.createLinearGradient(beam.originX, beam.originY, beam.sweepX, beam.sweepY);
+  grad.addColorStop(0, rgba(PALETTE.amberCore, 0.14 * beam.intensity));
+  grad.addColorStop(0.55, rgba(PALETTE.amber, 0.065 * beam.intensity));
+  grad.addColorStop(1, rgba(PALETTE.amber, 0.015 * beam.intensity));
+
+  ctx.fillStyle = grad;
+  ctx.beginPath();
+  ctx.moveTo(beam.originX, beam.originY);
+  ctx.lineTo(leftX, leftY);
+  ctx.lineTo(rightX, rightY);
+  ctx.closePath();
+  ctx.fill();
+
+  ctx.strokeStyle = rgba(PALETTE.gold, 0.09 * beam.intensity);
+  ctx.lineWidth = 0.9;
+  ctx.beginPath();
+  ctx.moveTo(beam.originX, beam.originY);
+  ctx.lineTo(leftX, leftY);
+  ctx.moveTo(beam.originX, beam.originY);
+  ctx.lineTo(rightX, rightY);
+  ctx.stroke();
+
+  ctx.fillStyle = rgba(PALETTE.gold, 0.22 * beam.intensity);
+  ctx.beginPath();
+  ctx.arc(beam.sweepX, beam.sweepY, 2.2, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
 }
 
 function drawSparks(ctx: CanvasRenderingContext2D, sparks: Spark[]): void {
@@ -651,10 +821,20 @@ function drawDrone(
   }
 }
 
-function renderSkirmish(ctx: CanvasRenderingContext2D, state: SkirmishState): void {
+function renderSkirmish(
+  ctx: CanvasRenderingContext2D,
+  state: SkirmishState,
+  scrollY: number,
+  enableParallax: boolean
+): void {
   ctx.clearRect(0, 0, state.width, state.height);
   drawMarginMarks(ctx, state.width, state.height);
-  drawStars(ctx, state);
+  drawStars(ctx, state, scrollY, enableParallax);
+  if (!state.fullscreenPlay) {
+    drawAmbientEvent(ctx, state.exploration.ambientEvent);
+    drawRadarRipples(ctx, state.exploration.ripples);
+    drawScanBeam(ctx, state.exploration.scanBeam);
+  }
   for (const ast of state.asteroids) {
     drawAsteroid(ctx, ast, state.fullscreenPlay);
   }
@@ -678,6 +858,9 @@ export function SkirmishCanvas({
   levelRequest = null,
   touchInputRef,
   shipScreenPosRef,
+  explorationInputRef,
+  scrollYRef,
+  reducedMotion = false,
   hapticsEnabled = true,
   onExitPlayMode,
   onHudStatsChange,
@@ -687,6 +870,10 @@ export function SkirmishCanvas({
 }: SkirmishCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const stateRef = useRef<SkirmishState | null>(null);
+  const activeScanDomRef = useRef<ActiveScanDomRef>({ element: null, id: null, kind: null });
+  const lastExploreStateRef = useRef<string>('');
+  const reducedMotionRef = useRef<boolean>(reducedMotion);
+  reducedMotionRef.current = reducedMotion;
   const manualInputRef = useRef<ManualInput>(createEmptyManualInput());
   const gamepadEdgesRef = useRef<GamepadEdgeState>(createEmptyGamepadEdgeState());
   const gamepadStatusKeyRef = useRef<string>('false|');
@@ -906,6 +1093,8 @@ export function SkirmishCanvas({
 
     if (!enabled) {
       clearHeldKeys();
+      clearScanIlluminationElement(activeScanDomRef.current.element);
+      activeScanDomRef.current = { element: null, id: null, kind: null };
       if (stateRef.current) {
         stateRef.current.mode = 'auto';
         stateRef.current.fullscreenPlay = false;
@@ -1057,16 +1246,53 @@ export function SkirmishCanvas({
               }
             : kb;
           const combinedInput = activePad ? mergeManualInputs(baseInput, mappedPad.input) : baseInput;
-          stepSkirmishState(sim, dt, Math.random, combinedInput, stepEvents);
+          const scrollY = scrollYRef?.current ?? 0;
+          const bridge = explorationInputRef?.current;
+          const geo = bridge?.geometry ?? null;
+          const scrollDeltaY = geo ? geo.measuredScrollY - scrollY : 0;
+          const explorationContext: ExplorationWorldContext = {
+            enabled: enabled && !playModeRef.current,
+            fullscreenPlay: playModeRef.current,
+            reducedMotion: reducedMotionRef.current,
+            viewportWidth: sim.width,
+            viewportHeight: sim.height,
+            obstacles: geo ? shiftRectsByScrollDelta(geo.obstacles, scrollDeltaY) : [],
+            spotlightCards: geo ? shiftRectsByScrollDelta(geo.spotlightCards, scrollDeltaY) : [],
+            textTargets: geo ? shiftRectsByScrollDelta(geo.textTargets, scrollDeltaY) : [],
+            pointer: bridge?.pointer ?? {
+              x: 0,
+              y: 0,
+              active: false,
+              isFinePointer: false,
+              movedSinceMs: 0,
+            },
+            pendingClick: bridge?.pendingClick ?? null,
+          };
+
+          stepSkirmishState(sim, dt, Math.random, combinedInput, stepEvents, explorationContext);
           if (shipScreenPosRef) {
             shipScreenPosRef.current.x = sim.player.x;
             shipScreenPosRef.current.y = sim.player.y;
+          }
+          if (playModeRef.current || reducedMotionRef.current) {
+            clearScanIlluminationElement(activeScanDomRef.current.element);
+            activeScanDomRef.current = { element: null, id: null, kind: null };
+          } else {
+            syncHtmlScanIllumination(
+              sim.exploration.scanBeam,
+              geo?.elementsById,
+              activeScanDomRef.current
+            );
+          }
+          if (canvasRef.current && sim.exploration.behavior !== lastExploreStateRef.current) {
+            lastExploreStateRef.current = sim.exploration.behavior;
+            canvasRef.current.dataset.exploreState = sim.exploration.behavior;
           }
           audioStepCallbackRef.current?.(stepEvents, sim);
           maybeVibrate(activePad);
           reportModeIfChanged(sim.mode);
           reportHudIfChanged(sim);
-          renderSkirmish(ctx, sim);
+          renderSkirmish(ctx, sim, scrollY, !reducedMotionRef.current);
         }
         rafId = window.requestAnimationFrame(tick);
       };
@@ -1156,13 +1382,23 @@ export function SkirmishCanvas({
       resizeTimer = window.setTimeout(() => {
         configureSize();
         if (stateRef.current) {
-          renderSkirmish(ctx, stateRef.current);
+          renderSkirmish(
+            ctx,
+            stateRef.current,
+            scrollYRef?.current ?? 0,
+            !reducedMotionRef.current
+          );
         }
       }, 120);
     };
 
     if (stateRef.current) {
-      renderSkirmish(ctx, stateRef.current);
+      renderSkirmish(
+        ctx,
+        stateRef.current,
+        scrollYRef?.current ?? 0,
+        !reducedMotionRef.current
+      );
     }
     startLoop();
 
@@ -1177,6 +1413,8 @@ export function SkirmishCanvas({
     return () => {
       stopLoop();
       clearHeldKeys();
+      clearScanIlluminationElement(activeScanDomRef.current.element);
+      activeScanDomRef.current = { element: null, id: null, kind: null };
       window.clearTimeout(resizeTimer);
       window.removeEventListener('keydown', handleKeyDown);
       window.removeEventListener('keyup', handleKeyUp);

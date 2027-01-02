@@ -98,7 +98,10 @@ export function Header({
   }, [popoverOpen]);
 
   return (
-    <header className="sticky top-0 z-40 bg-[#0D1218]/92 backdrop-blur-md border-b border-[#1E2A38]">
+    <header
+      data-no-explore="true"
+      className="sticky top-0 z-40 bg-[#0D1218]/92 backdrop-blur-md border-b border-[#1E2A38]"
+    >
       <div className="max-w-6xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
         <a
           href="#top"
