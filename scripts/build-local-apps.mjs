@@ -181,8 +181,15 @@ export function buildAndCopyLocalApps(options = {}) {
 
     if (fs.existsSync(pkgPath)) {
       console.log(`[local-apps] Building packaged app "${slug}"...`);
+
       const installArgs = hasLockfile(appDir) ? ['ci'] : ['install'];
-      runner('npm', installArgs, appDir);
+try {
+  runner('npm', installArgs, appDir);
+} catch {
+  console.warn(`[local-apps] Retrying dependency install for "${slug}" with --legacy-peer-deps...`);
+  runner('npm', [...installArgs, '--legacy-peer-deps'], appDir);
+}
+
 
       const pkg = readJsonFileSafe(pkgPath);
       const buildScript = typeof pkg?.scripts?.build === 'string' ? pkg.scripts.build : '';
