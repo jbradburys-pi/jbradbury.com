@@ -5,6 +5,7 @@ import { AppDetailModal } from './components/AppDetailModal';
 import { AppsSection } from './components/AppsSection';
 import { Header } from './components/Header';
 import { Hero } from './components/Hero';
+import { LocalAppsSection } from './components/LocalAppsSection';
 import { ManageAppsModal } from './components/ManageAppsModal';
 import { MobileControlsOverlay } from './components/MobileControlsOverlay';
 import {
@@ -1256,6 +1257,7 @@ export default function App() {
             onSelectApp={handleSelectApp}
             onOpenAdd={openManageAdd}
           />
+          <LocalAppsSection />
         </main>
 
         <AiSection />

@@ -31,8 +31,14 @@ jobs:
         run: npm install --legacy-peer-deps
 
 
+      - name: Generate local apps manifest
+        run: node scripts/build-local-apps.mjs --manifest
+
       - name: Build static site
         run: npm run build
+
+      - name: Build and copy local apps
+        run: node scripts/build-local-apps.mjs --copy
 
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v3
