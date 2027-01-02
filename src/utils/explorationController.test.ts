@@ -618,3 +618,106 @@ test('fullscreen gameplay disables ambient events, ripples, clicks, and scanning
   assert.equal(exp.lastClickId, 12);
   assert.equal(res.focused, false);
 });
+
+test('initial load navigates to highest-priority visible major section heading before spotlight cards', () => {
+  const rng = createSeededRng(143);
+  const exp = createInitialExplorationState(rng);
+
+  const heroH1 = makeRect('heading-h1-top', 'text', 120, 180, 480, 72, 2.0);
+  const sectionH2 = makeRect('heading-h2-first-section', 'text', 120, 720, 380, 48, 2.6);
+  const card = makeRect('spotlight-alpha', 'card', 120, 790, 320, 260, 2.0);
+
+  const ctx = createBaseContext({
+    scrollY: 0,
+    spotlightCards: [card],
+    textTargets: [heroH1, sectionH2],
+  });
+
+  // Initial textCooldown expires quickly (< 0.5s) and before spotlightCooldown
+  for (let i = 0; i < 16; i += 1) {
+    stepExplorationController(exp, { x: 80, y: 160 }, 0, 'auto', false, ctx, 0.04, rng);
+    if (exp.behavior === 'APPROACH_TEXT') break;
+  }
+
+  assert.equal(exp.behavior, 'APPROACH_TEXT');
+  assert.equal(exp.targetKind, 'text');
+  assert.equal(exp.targetElementId, sectionH2.id);
+});
+
+test('scrolling down to a new major heading queues exploration after settle without interrupting CLICK_INVESTIGATE', () => {
+  const rng = createSeededRng(151);
+  const exp = createInitialExplorationState(rng);
+
+  const firstH2 = makeRect('heading-h2-section-one', 'text', 120, 220, 360, 48, 2.6);
+  const secondH2 = makeRect('heading-h2-section-two', 'text', 120, 340, 360, 48, 2.6);
+  const card = makeRect('spotlight-alpha', 'card', 500, 360, 300, 240, 2.0);
+
+  // Initialize at scrollY = 0 with first heading already scanned
+  exp.lastScannedTextId = firstH2.id;
+  exp.behavior = 'SCAN_CARD';
+  exp.targetKind = 'card';
+  exp.targetElementId = card.id;
+  exp.targetRect = card;
+  exp.targetPoint = { x: 460, y: 460 };
+  exp.lookPoint = { x: card.centerX, y: card.centerY };
+  exp.scanDuration = 2.6;
+
+  stepExplorationController(
+    exp,
+    { x: 460, y: 460 },
+    0,
+    'auto',
+    false,
+    createBaseContext({ scrollY: 0, textTargets: [firstH2], spotlightCards: [card] }),
+    0.033,
+    rng
+  );
+
+  // Scroll down past threshold so a new major section heading is in the viewport
+  for (let i = 0; i < 12; i += 1) {
+    stepExplorationController(
+      exp,
+      { x: 460, y: 460 },
+      0,
+      'auto',
+      false,
+      createBaseContext({ scrollY: 520, textTargets: [secondH2], spotlightCards: [card] }),
+      0.033,
+      rng
+    );
+  }
+
+  assert.equal(exp.behavior, 'APPROACH_TEXT');
+  assert.equal(exp.targetKind, 'text');
+  assert.equal(exp.targetElementId, secondH2.id);
+
+  // Explicit click investigation must NOT be interrupted by scrolling
+  const clickExp = createInitialExplorationState(rng);
+  stepExplorationController(
+    clickExp,
+    { x: 200, y: 200 },
+    0,
+    'auto',
+    false,
+    createBaseContext({
+      scrollY: 0,
+      pendingClick: { id: 1, x: 640, y: 360 },
+      textTargets: [firstH2],
+    }),
+    0.033,
+    rng
+  );
+  for (let i = 0; i < 12; i += 1) {
+    stepExplorationController(
+      clickExp,
+      { x: 200, y: 200 },
+      0,
+      'auto',
+      false,
+      createBaseContext({ scrollY: 480, textTargets: [secondH2] }),
+      0.033,
+      rng
+    );
+  }
+  assert.equal(clickExp.behavior, 'CLICK_INVESTIGATE');
+});

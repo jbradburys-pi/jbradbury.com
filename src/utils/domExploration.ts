@@ -226,15 +226,38 @@ function toRegionRect(
   };
 }
 
-function getTextPriority(exploreId: string, tagName: string): number {
-  if (exploreId === 'hero-heading') return 3.0;
-  if (exploreId === 'spotlight-heading') return 2.5;
-  if (exploreId === 'workbench-heading' || exploreId === 'ai-heading') return 2.1;
-  if (exploreId === 'hero-lead') return 1.6;
-  if (tagName === 'H1') return 2.8;
-  if (tagName === 'H2') return 2.0;
+function hashStableString(input: string): string {
+  let hash = 5381;
+  for (let i = 0; i < input.length; i += 1) {
+    hash = ((hash << 5) + hash + input.charCodeAt(i)) >>> 0;
+  }
+  return hash.toString(36);
+}
+
+function getTextPriority(tagName: string): number {
+  if (tagName === 'H2') return 2.6;
+  if (tagName === 'H1') return 2.0;
   if (tagName === 'H3') return 1.4;
   return 1.0;
+}
+
+function buildStableTextTargetId(el: HTMLElement, idx: number): string {
+  const rawExploreId = el.getAttribute('data-explore-text')?.trim();
+  if (rawExploreId && rawExploreId.length > 0) {
+    return `text-${rawExploreId}`;
+  }
+  const rawDomId = el.id?.trim();
+  if (rawDomId && rawDomId.length > 0) {
+    return `heading-${rawDomId}`;
+  }
+  const tag = el.tagName.toLowerCase();
+  const label = (el.textContent || '').trim().toLowerCase();
+  const slug =
+    label
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 40) || `node-${idx}`;
+  return `heading-${tag}-${slug}-${hashStableString(`${tag}|${label}`)}`;
 }
 
 /**
@@ -293,14 +316,25 @@ export function collectExplorationGeometry(
     obstacles.push(toRegionRect(`obs-extra-${idx}`, 'obstacle', rect, 1));
   });
 
-  const textNodes = document.querySelectorAll<HTMLElement>('[data-explore-text]');
+  const seenTextNodes = new Set<Element>();
+  const textNodes = document.querySelectorAll<HTMLElement>(
+    'main h1, main h2, section h1, section h2, [data-explore-text]'
+  );
   textNodes.forEach((el, idx) => {
+    if (seenTextNodes.has(el)) return;
+    if (
+      el.closest(
+        'header, nav, [role="dialog"], [role="alertdialog"], [aria-modal="true"], [data-no-explore="true"], .no-explore'
+      )
+    ) {
+      return;
+    }
     const rect = el.getBoundingClientRect();
     if (rect.width < 16 || rect.height < 10) return;
-    const rawId = el.getAttribute('data-explore-text')?.trim();
-    const id = rawId && rawId.length > 0 ? `text-${rawId}` : `text-node-${idx}`;
+    seenTextNodes.add(el);
+    const id = buildStableTextTargetId(el, idx);
     elementsById.set(id, el);
-    const priority = getTextPriority(rawId || '', el.tagName.toUpperCase());
+    const priority = getTextPriority(el.tagName.toUpperCase());
     textTargets.push(toRegionRect(id, 'text', rect, priority));
   });
 

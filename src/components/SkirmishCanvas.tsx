@@ -274,9 +274,9 @@ function drawScanBeam(ctx: CanvasRenderingContext2D, beam: ScanBeamVisual): void
 
   ctx.save();
   const grad = ctx.createLinearGradient(beam.originX, beam.originY, beam.sweepX, beam.sweepY);
-  grad.addColorStop(0, rgba(PALETTE.amberCore, 0.14 * beam.intensity));
-  grad.addColorStop(0.55, rgba(PALETTE.amber, 0.065 * beam.intensity));
-  grad.addColorStop(1, rgba(PALETTE.amber, 0.015 * beam.intensity));
+  grad.addColorStop(0, rgba(PALETTE.amberCore, 0.24 * beam.intensity));
+  grad.addColorStop(0.55, rgba(PALETTE.amber, 0.11 * beam.intensity));
+  grad.addColorStop(1, rgba(PALETTE.amber, 0.03 * beam.intensity));
 
   ctx.fillStyle = grad;
   ctx.beginPath();
@@ -286,8 +286,8 @@ function drawScanBeam(ctx: CanvasRenderingContext2D, beam: ScanBeamVisual): void
   ctx.closePath();
   ctx.fill();
 
-  ctx.strokeStyle = rgba(PALETTE.gold, 0.09 * beam.intensity);
-  ctx.lineWidth = 0.9;
+  ctx.strokeStyle = rgba(PALETTE.gold, 0.17 * beam.intensity);
+  ctx.lineWidth = 1;
   ctx.beginPath();
   ctx.moveTo(beam.originX, beam.originY);
   ctx.lineTo(leftX, leftY);
@@ -295,9 +295,9 @@ function drawScanBeam(ctx: CanvasRenderingContext2D, beam: ScanBeamVisual): void
   ctx.lineTo(rightX, rightY);
   ctx.stroke();
 
-  ctx.fillStyle = rgba(PALETTE.gold, 0.22 * beam.intensity);
+  ctx.fillStyle = rgba(PALETTE.gold, 0.36 * beam.intensity);
   ctx.beginPath();
-  ctx.arc(beam.sweepX, beam.sweepY, 2.2, 0, Math.PI * 2);
+  ctx.arc(beam.sweepX, beam.sweepY, 2.8, 0, Math.PI * 2);
   ctx.fill();
   ctx.restore();
 }
@@ -1267,6 +1267,7 @@ export function SkirmishCanvas({
               movedSinceMs: 0,
             },
             pendingClick: bridge?.pendingClick ?? null,
+            scrollY,
           };
 
           stepSkirmishState(sim, dt, Math.random, combinedInput, stepEvents, explorationContext);

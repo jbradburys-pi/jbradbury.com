@@ -79,7 +79,7 @@ export function AiSection() {
     <section
       id="ai-section"
       aria-labelledby="ai-section-heading"
-      className="relative z-10 border-t border-[#1E2A38] bg-[#0B1016]/88 backdrop-blur-[2px]"
+      className="relative z-10 border-t border-[#1E2A38] bg-transparent"
     >
       <div className="max-w-6xl mx-auto px-6 py-14 lg:py-20">
         <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 pb-7 border-b border-[#1E2A38]">

@@ -54,6 +54,7 @@ export interface ExplorationWorldContext {
   textTargets: readonly DomRegionRect[];
   pointer: PointerActivitySnapshot;
   pendingClick: ClickInvestigateCommand | null;
+  scrollY?: number;
 }
 
 export interface RadarRippleVisual {
@@ -113,6 +114,11 @@ export interface ExplorationState {
   combatSuspendTimer: number;
   recentCardIds: string[];
   recentTextIds: string[];
+  lastScannedTextId: string | null;
+  lastScrollY: number | null;
+  scrollDirection: number;
+  scrollSettleTimer: number;
+  scrollHeadingPending: boolean;
   ripples: RadarRippleVisual[];
   ambientEvent: RareAmbientEvent | null;
   ambientCooldown: number;
@@ -135,9 +141,9 @@ export const EXPLORATION_LIMITS = {
   clickScanDuration: 1.75,
   cardScanDurationMin: 2.3,
   cardScanDurationMax: 3.1,
-  textScanDurationMin: 1.9,
-  textScanDurationMax: 2.5,
-  approachTimeout: 5.5,
+  textScanDurationMin: 2.4,
+  textScanDurationMax: 3.1,
+  approachTimeout: 8.5,
   returnPatrolDuration: 0.85,
   mouseCuriosityMaxTime: 3.2,
   mouseMoveThresholdPx: 16,
@@ -145,14 +151,16 @@ export const EXPLORATION_LIMITS = {
   mouseMinWakeDist: 56,
   curiosityCooldownMin: 4.5,
   curiosityCooldownMax: 7.5,
-  spotlightCooldownFirstMin: 4.5,
-  spotlightCooldownFirstMax: 7.0,
+  spotlightCooldownFirstMin: 9.5,
+  spotlightCooldownFirstMax: 13.0,
   spotlightCooldownMin: 11.5,
   spotlightCooldownMax: 17.5,
-  textCooldownFirstMin: 8.0,
-  textCooldownFirstMax: 12.0,
-  textCooldownMin: 10.5,
-  textCooldownMax: 16.5,
+  textCooldownFirstMin: 0.25,
+  textCooldownFirstMax: 0.45,
+  textCooldownMin: 9.5,
+  textCooldownMax: 14.5,
+  scrollThresholdPx: 48,
+  scrollSettleDelay: 0.28,
   ambientCooldownFirstMin: 14.0,
   ambientCooldownFirstMax: 22.0,
   ambientCooldownMin: 26.0,
@@ -218,6 +226,11 @@ export function createInitialExplorationState(
     combatSuspendTimer: 0,
     recentCardIds: [],
     recentTextIds: [],
+    lastScannedTextId: null,
+    lastScrollY: null,
+    scrollDirection: 1,
+    scrollSettleTimer: 0,
+    scrollHeadingPending: false,
     ripples: [],
     ambientEvent: null,
     ambientCooldown: randRange(
@@ -368,16 +381,44 @@ export function selectNextSpotlightCard(
   return scored[0]?.card ?? null;
 }
 
+export interface TextTargetSelectionOptions {
+  /** When true, strictly prefer major section headings (h2, then h1) in viewport reading order. */
+  preferMajorHeading?: boolean;
+  /** ID of the currently active/last scanned heading to avoid immediately re-picking it on scroll. */
+  excludeId?: string | null;
+  /** Scroll direction (+1 down, -1 up) for breaking ties toward the newly entered heading. */
+  scrollDirection?: number;
+}
+
 export function selectNextTextTarget(
   texts: readonly DomRegionRect[],
   recentIds: readonly string[],
   shipPos: ExploreVec2,
   viewportW: number,
   viewportH: number,
-  rng: () => number
+  rng: () => number,
+  options?: TextTargetSelectionOptions
 ): DomRegionRect | null {
   const visible = texts.filter((t) => isRectVisibleInViewport(t, viewportW, viewportH));
   if (visible.length === 0) return null;
+
+  if (options?.preferMajorHeading) {
+    const excludeId = options.excludeId ?? null;
+    const majorVisible = visible.filter((t) => (t.priority ?? 1) >= 2.0);
+    const basePool = majorVisible.length > 0 ? majorVisible : visible;
+    const nonExcluded = excludeId ? basePool.filter((t) => t.id !== excludeId) : basePool;
+    const fresh = nonExcluded.filter((t) => !recentIds.includes(t.id));
+    const pool =
+      fresh.length > 0 ? fresh : nonExcluded.length > 0 ? nonExcluded : basePool;
+
+    const dir = options.scrollDirection ?? 1;
+    const ordered = [...pool].sort((a, b) => {
+      const pDiff = (b.priority ?? 1) - (a.priority ?? 1);
+      if (Math.abs(pDiff) > 0.05) return pDiff;
+      return dir >= 0 ? a.top - b.top : b.top - a.top;
+    });
+    return ordered[0] ?? null;
+  }
 
   const fresh = visible.filter((t) => !recentIds.includes(t.id));
   const pool = fresh.length > 0 ? fresh : visible.filter((t) => t.id !== recentIds[recentIds.length - 1]);
@@ -621,6 +662,24 @@ export function stepExplorationController(
   exp.spotlightCooldown = Math.max(0, exp.spotlightCooldown - dt);
   exp.textCooldown = Math.max(0, exp.textCooldown - dt);
 
+  // Track meaningful scrolling to queue exploration of the next visible major heading
+  if (typeof context.scrollY === 'number' && Number.isFinite(context.scrollY)) {
+    if (exp.lastScrollY === null) {
+      exp.lastScrollY = context.scrollY;
+    } else {
+      const scrollDiff = context.scrollY - exp.lastScrollY;
+      if (Math.abs(scrollDiff) >= EXPLORATION_LIMITS.scrollThresholdPx) {
+        exp.scrollDirection = scrollDiff >= 0 ? 1 : -1;
+        exp.lastScrollY = context.scrollY;
+        exp.scrollHeadingPending = true;
+        exp.scrollSettleTimer = EXPLORATION_LIMITS.scrollSettleDelay;
+      }
+    }
+  }
+  if (exp.scrollHeadingPending && exp.scrollSettleTimer > 0) {
+    exp.scrollSettleTimer = Math.max(0, exp.scrollSettleTimer - dt);
+  }
+
   // 1. Highest autonomous priority: explicit Click-to-Investigate
   const click = context.pendingClick;
   if (click && click.id > exp.lastClickId) {
@@ -736,6 +795,63 @@ export function stepExplorationController(
         context.obstacles,
         exp.targetKind === 'card' ? 38 : 34
       );
+    }
+  }
+
+  // 2.5. When scrolling settles onto a new major section heading, steer to shine the beam on it
+  // (never interrupts an explicit visitor click investigation or active combat)
+  if (
+    exp.scrollHeadingPending &&
+    exp.scrollSettleTimer <= 0 &&
+    exp.behavior !== 'CLICK_INVESTIGATE'
+  ) {
+    exp.scrollHeadingPending = false;
+    const currentTextId =
+      exp.behavior === 'APPROACH_TEXT' || exp.behavior === 'SCAN_TEXT'
+        ? exp.targetElementId
+        : exp.lastScannedTextId;
+    const nextHeading = selectNextTextTarget(
+      context.textTargets,
+      exp.recentTextIds,
+      shipPos,
+      vw,
+      vh,
+      rng,
+      {
+        preferMajorHeading: true,
+        excludeId: currentTextId,
+        scrollDirection: exp.scrollDirection,
+      }
+    );
+    if (nextHeading && nextHeading.id !== exp.targetElementId) {
+      const targetVisibleNow =
+        (exp.behavior === 'APPROACH_TEXT' || exp.behavior === 'SCAN_TEXT') &&
+        exp.targetRect !== null &&
+        isRectVisibleInViewport(exp.targetRect, vw, vh) &&
+        (exp.targetRect.priority ?? 1) >= 2.0;
+      const shouldSwitch =
+        !targetVisibleNow || nextHeading.id !== exp.lastScannedTextId;
+      if (shouldSwitch) {
+        pushRecentId(exp.recentTextIds, nextHeading.id, 5);
+        exp.behavior = 'APPROACH_TEXT';
+        exp.targetKind = 'text';
+        exp.targetElementId = nextHeading.id;
+        exp.targetRect = nextHeading;
+        exp.lookPoint = { x: nextHeading.centerX, y: nextHeading.centerY };
+        exp.targetPoint = computeSafeApproachPoint(
+          nextHeading.centerX,
+          nextHeading.centerY,
+          nextHeading,
+          shipPos,
+          vw,
+          vh,
+          context.obstacles,
+          34
+        );
+        exp.stateTimer = EXPLORATION_LIMITS.approachTimeout;
+        exp.scanProgress = 0;
+        exp.scanBeam = createEmptyScanBeam();
+      }
     }
   }
 
@@ -912,7 +1028,7 @@ export function stepExplorationController(
   if (exp.behavior === 'APPROACH_TEXT' && exp.targetPoint && exp.lookPoint) {
     exp.stateTimer -= dt;
     const dToTarget = Math.hypot(exp.targetPoint.x - shipPos.x, exp.targetPoint.y - shipPos.y);
-    if (dToTarget <= 34) {
+    if (dToTarget <= 58) {
       exp.behavior = 'SCAN_TEXT';
       exp.scanDuration = randRange(
         rng,
@@ -928,8 +1044,8 @@ export function stepExplorationController(
       return {
         desiredWaypoint: exp.targetPoint,
         desiredLookAngle: Math.atan2(exp.lookPoint.y - shipPos.y, exp.lookPoint.x - shipPos.x),
-        speedMultiplier: dToTarget > 110 ? 1.15 : 0.85,
-        arrivalDamping: dToTarget < 75,
+        speedMultiplier: dToTarget > 110 ? 1.5 : 0.95,
+        arrivalDamping: dToTarget < 78,
         avoidanceForce: computeObstacleAvoidanceVector(shipPos.x, shipPos.y, context.obstacles, {
           excludeId: exp.targetElementId,
           maxMagnitude: 46,
@@ -972,6 +1088,7 @@ export function stepExplorationController(
     };
 
     if (exp.scanProgress >= 1) {
+      exp.lastScannedTextId = rect.id;
       exp.textCooldown = randRange(
         rng,
         EXPLORATION_LIMITS.textCooldownMin,
@@ -1106,6 +1223,59 @@ export function stepExplorationController(
       };
     }
 
+    // Prioritize major section headings first on initial load and whenever textCooldown clears
+    if (exp.textCooldown <= 0) {
+      const textTarget = selectNextTextTarget(
+        context.textTargets,
+        exp.recentTextIds,
+        shipPos,
+        vw,
+        vh,
+        rng,
+        {
+          preferMajorHeading: exp.lastScannedTextId === null,
+          excludeId: exp.lastScannedTextId,
+          scrollDirection: exp.scrollDirection,
+        }
+      );
+      if (textTarget) {
+        pushRecentId(exp.recentTextIds, textTarget.id, 5);
+        exp.behavior = 'APPROACH_TEXT';
+        exp.targetKind = 'text';
+        exp.targetElementId = textTarget.id;
+        exp.targetRect = textTarget;
+        exp.lookPoint = { x: textTarget.centerX, y: textTarget.centerY };
+        exp.targetPoint = computeSafeApproachPoint(
+          textTarget.centerX,
+          textTarget.centerY,
+          textTarget,
+          shipPos,
+          vw,
+          vh,
+          context.obstacles,
+          34
+        );
+        exp.stateTimer = EXPLORATION_LIMITS.approachTimeout;
+        exp.scanProgress = 0;
+        return {
+          desiredWaypoint: exp.targetPoint,
+          desiredLookAngle: Math.atan2(
+            textTarget.centerY - shipPos.y,
+            textTarget.centerX - shipPos.x
+          ),
+          speedMultiplier: 1.5,
+          arrivalDamping: false,
+          avoidanceForce: computeObstacleAvoidanceVector(shipPos.x, shipPos.y, context.obstacles, {
+            excludeId: textTarget.id,
+            maxMagnitude: 46,
+            padding: 24,
+          }),
+          focused: true,
+        };
+      }
+      exp.textCooldown = 1.0;
+    }
+
     if (exp.spotlightCooldown <= 0) {
       const card = selectNextSpotlightCard(
         context.spotlightCards,
@@ -1148,53 +1318,6 @@ export function stepExplorationController(
         };
       }
       exp.spotlightCooldown = 3.5;
-    }
-
-    if (exp.textCooldown <= 0) {
-      const textTarget = selectNextTextTarget(
-        context.textTargets,
-        exp.recentTextIds,
-        shipPos,
-        vw,
-        vh,
-        rng
-      );
-      if (textTarget) {
-        pushRecentId(exp.recentTextIds, textTarget.id, 5);
-        exp.behavior = 'APPROACH_TEXT';
-        exp.targetKind = 'text';
-        exp.targetElementId = textTarget.id;
-        exp.targetRect = textTarget;
-        exp.lookPoint = { x: textTarget.centerX, y: textTarget.centerY };
-        exp.targetPoint = computeSafeApproachPoint(
-          textTarget.centerX,
-          textTarget.centerY,
-          textTarget,
-          shipPos,
-          vw,
-          vh,
-          context.obstacles,
-          34
-        );
-        exp.stateTimer = EXPLORATION_LIMITS.approachTimeout;
-        exp.scanProgress = 0;
-        return {
-          desiredWaypoint: exp.targetPoint,
-          desiredLookAngle: Math.atan2(
-            textTarget.centerY - shipPos.y,
-            textTarget.centerX - shipPos.x
-          ),
-          speedMultiplier: 1.05,
-          arrivalDamping: false,
-          avoidanceForce: computeObstacleAvoidanceVector(shipPos.x, shipPos.y, context.obstacles, {
-            excludeId: textTarget.id,
-            maxMagnitude: 46,
-            padding: 24,
-          }),
-          focused: true,
-        };
-      }
-      exp.textCooldown = 4.0;
     }
   }
 

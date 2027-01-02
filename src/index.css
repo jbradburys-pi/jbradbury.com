@@ -55,12 +55,13 @@
     );
   }
 
-  [data-explore-text][data-scan-active="text"] {
+  [data-scan-active="text"] {
     border-radius: 0.5rem;
     background-image: radial-gradient(
-      175px circle at var(--scan-x, 50%) var(--scan-y, 50%),
-      rgba(251, 191, 36, calc(0.105 * var(--scan-alpha, 0))),
-      transparent 72%
+      195px circle at var(--scan-x, 50%) var(--scan-y, 50%),
+      rgba(251, 191, 36, calc(0.18 * var(--scan-alpha, 0))),
+      rgba(245, 158, 11, calc(0.05 * var(--scan-alpha, 0))) 52%,
+      transparent 76%
     );
   }
 
@@ -100,7 +101,7 @@
       animation: none;
     }
     [data-testid="spotlight-card"][data-scan-active="card"]::after,
-    [data-explore-text][data-scan-active="text"] {
+    [data-scan-active="text"] {
       display: none !important;
       background-image: none !important;
     }

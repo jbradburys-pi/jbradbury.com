@@ -1365,8 +1365,8 @@ function updatePlayer(
       const dy = wp.y - player.y;
       const d = Math.hypot(dx, dy) || 1;
       const speedMult = explorationResult.speedMultiplier;
-      const maxAccel = (explorationResult.arrivalDamping ? 76 : 94) * speedMult;
-      const springK = explorationResult.arrivalDamping ? 1.45 : 0.95 * speedMult;
+      const maxAccel = (explorationResult.arrivalDamping ? 115 : 148) * speedMult;
+      const springK = explorationResult.arrivalDamping ? 1.65 : 1.35 * speedMult;
       const pull = Math.min(maxAccel, d * springK);
       ax += ((dx / d) * pull + explorationResult.avoidanceForce.x * 0.55) * autoWeight;
       ay += ((dy / d) * pull + explorationResult.avoidanceForce.y * 0.55) * autoWeight;
