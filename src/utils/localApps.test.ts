@@ -45,6 +45,17 @@ test('normalizeLocalAppEntry fills defaults and enforces source: "local"', () =>
     url: './apps/lunar-lander/',
     source: 'local',
   });
+
+  const withTags = normalizeLocalAppEntry({
+    id: 'carrier-strike',
+    title: 'MACH ONE',
+    description: 'Flight shooter.',
+    category: 'Arcade',
+    tags: [' 8-bit ', 'Arcade', 'arcade', '', 42],
+    url: './apps/carrier-strike/',
+  });
+
+  assert.deepEqual(withTags?.tags, ['8-bit', 'Arcade']);
 });
 
 test('normalizeLocalAppEntry rejects invalid entries', () => {

@@ -105,6 +105,19 @@ export function LocalAppsSection({
             )}
             {!app.description && <div className="flex-1" aria-hidden="true" />}
 
+            {app.tags && app.tags.length > 0 && (
+              <div className="mt-4 flex flex-wrap items-center gap-1.5">
+                {app.tags.map((tag) => (
+                  <span
+                    key={tag}
+                    className="px-2 py-0.5 text-[11px] font-mono text-[#C7D4E2] bg-[#1A2532] rounded"
+                  >
+                    {tag}
+                  </span>
+                ))}
+              </div>
+            )}
+
             <div className="mt-6 pt-4 border-t border-[#1F2C3B] flex items-center justify-between gap-3">
               <a
                 href={app.url}

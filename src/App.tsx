@@ -1247,6 +1247,7 @@ export default function App() {
             viewfinderRef={heroViewfinderRef}
           />
           <SpotlightSection apps={spotlightApps} onSelectApp={handleSelectApp} />
+          <LocalAppsSection />
           <AppsSection
             allApps={apps}
             filteredApps={filteredApps}
@@ -1257,7 +1258,6 @@ export default function App() {
             onSelectApp={handleSelectApp}
             onOpenAdd={openManageAdd}
           />
-          <LocalAppsSection />
         </main>
 
         <AiSection />

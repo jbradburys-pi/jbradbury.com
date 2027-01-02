@@ -62,26 +62,108 @@ export function discoverLocalAppSlugs(appsDir) {
 }
 
 /**
+ * Decodes common HTML entities in extracted title/meta text.
+ */
+function decodeHtmlEntities(value) {
+  return value
+    .replace(/&amp;/gi, '&')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;|&apos;/gi, "'")
+    .replace(/&#(\d+);/g, (_, dec) => String.fromCodePoint(Number(dec)));
+}
+
+/**
+ * Extracts <title> and <meta name="description"> from an app's index.html.
+ */
+export function extractHtmlMetadata(html) {
+  if (typeof html !== 'string' || !html) {
+    return { title: '', description: '' };
+  }
+
+  const titleMatch = html.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
+  const title = titleMatch
+    ? decodeHtmlEntities(titleMatch[1].replace(/\s+/g, ' ').trim())
+    : '';
+
+  let description = '';
+  const metaTags = html.match(/<meta\b[^>]*>/gi) ?? [];
+  for (const tag of metaTags) {
+    const nameMatch = tag.match(/\bname\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i);
+    const metaName = (nameMatch?.[1] ?? nameMatch?.[2] ?? nameMatch?.[3] ?? '').trim().toLowerCase();
+    if (metaName !== 'description') continue;
+
+    const contentMatch = tag.match(/\bcontent\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i);
+    const rawContent = contentMatch?.[1] ?? contentMatch?.[2] ?? contentMatch?.[3] ?? '';
+    const cleaned = decodeHtmlEntities(rawContent.replace(/\s+/g, ' ').trim());
+    if (cleaned) {
+      description = cleaned;
+      break;
+    }
+  }
+
+  return { title, description };
+}
+
+function readHtmlMetaSafe(filePath) {
+  if (!fs.existsSync(filePath)) return { title: '', description: '' };
+  try {
+    return extractHtmlMetadata(fs.readFileSync(filePath, 'utf8'));
+  } catch (error) {
+    console.warn(`[local-apps] Warning: failed to read ${filePath}: ${error.message}`);
+    return { title: '', description: '' };
+  }
+}
+
+function normalizeTags(rawTags) {
+  if (!Array.isArray(rawTags)) return [];
+  const seen = new Set();
+  const result = [];
+  for (const item of rawTags) {
+    if (typeof item !== 'string') continue;
+    const trimmed = item.trim();
+    if (!trimmed) continue;
+    const key = trimmed.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    result.push(trimmed);
+  }
+  return result;
+}
+
+/**
  * Builds a manifest entry object for a single app folder.
  */
 export function buildManifestEntry(slug, appDir) {
   const appMeta = readJsonFileSafe(path.join(appDir, 'app.json'));
+  const studioMeta = readJsonFileSafe(path.join(appDir, 'metadata.json'));
   const pkgMeta = readJsonFileSafe(path.join(appDir, 'package.json'));
+  const htmlMeta = readHtmlMetaSafe(path.join(appDir, 'index.html'));
 
-  const metaTitle = typeof appMeta?.title === 'string' ? appMeta.title.trim() : '';
-  const pkgName = typeof pkgMeta?.name === 'string' ? pkgMeta.name.trim() : '';
-  const title = metaTitle || humanizeSlug(slug) || (pkgName ? humanizeSlug(pkgName) : slug);
+  const appTitle = typeof appMeta?.title === 'string' ? appMeta.title.trim() : '';
+  const studioName = typeof studioMeta?.name === 'string' ? studioMeta.name.trim() : '';
+  const title = appTitle || studioName || htmlMeta.title || humanizeSlug(slug);
 
-  const metaDescription =
+  const appDescription =
     typeof appMeta?.description === 'string' ? appMeta.description.trim() : '';
+  const studioDescription =
+    typeof studioMeta?.description === 'string' ? studioMeta.description.trim() : '';
   const pkgDescription =
     typeof pkgMeta?.description === 'string' ? pkgMeta.description.trim() : '';
-  const description = metaDescription || pkgDescription || '';
+  const description =
+    appDescription || studioDescription || pkgDescription || htmlMeta.description || '';
 
-  const metaCategory = typeof appMeta?.category === 'string' ? appMeta.category.trim() : '';
-  const category = metaCategory || DEFAULT_CATEGORY;
+  const appCategory = typeof appMeta?.category === 'string' ? appMeta.category.trim() : '';
+  const studioCategory =
+    typeof studioMeta?.category === 'string' ? studioMeta.category.trim() : '';
+  const category = appCategory || studioCategory || DEFAULT_CATEGORY;
 
-  return {
+  const appTags = normalizeTags(appMeta?.tags);
+  const studioTags = normalizeTags(studioMeta?.tags);
+  const tags = appTags.length > 0 ? appTags : studioTags;
+
+  const entry = {
     id: slug,
     title,
     description,
@@ -89,6 +171,12 @@ export function buildManifestEntry(slug, appDir) {
     url: `./apps/${slug}/`,
     source: 'local',
   };
+
+  if (tags.length > 0) {
+    entry.tags = tags;
+  }
+
+  return entry;
 }
 
 /**

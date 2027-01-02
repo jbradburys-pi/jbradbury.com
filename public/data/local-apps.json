@@ -1,1 +1,10 @@
-[]
+[
+  {
+    "id": "mach-one-carrier-strike",
+    "title": "Remix MACH ONE: Carrier Strike",
+    "description": "An 8-bit Top Gun style arcade flight shooter featuring retro pixel graphics, lock-on missiles, carrier landings, and a procedural chiptune soundtrack.",
+    "category": "Self-Hosted",
+    "url": "./apps/mach-one-carrier-strike/",
+    "source": "local"
+  }
+]

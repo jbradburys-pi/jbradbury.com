@@ -3,6 +3,7 @@ export interface LocalAppEntry {
   title: string;
   description: string;
   category: string;
+  tags?: string[];
   url: string;
   source: 'local';
 }
@@ -54,7 +55,21 @@ export function normalizeLocalAppEntry(raw: unknown): LocalAppEntry | null {
       ? record.category.trim()
       : DEFAULT_LOCAL_APP_CATEGORY;
 
-  return {
+  const tags: string[] = [];
+  if (Array.isArray(record.tags)) {
+    const seenTags = new Set<string>();
+    for (const rawTag of record.tags) {
+      if (typeof rawTag !== 'string') continue;
+      const cleaned = rawTag.trim();
+      if (!cleaned) continue;
+      const key = cleaned.toLowerCase();
+      if (seenTags.has(key)) continue;
+      seenTags.add(key);
+      tags.push(cleaned);
+    }
+  }
+
+  const entry: LocalAppEntry = {
     id,
     title,
     description,
@@ -62,6 +77,12 @@ export function normalizeLocalAppEntry(raw: unknown): LocalAppEntry | null {
     url,
     source: 'local',
   };
+
+  if (tags.length > 0) {
+    entry.tags = tags;
+  }
+
+  return entry;
 }
 
 export function parseLocalAppsManifest(raw: unknown): LocalAppEntry[] {
