@@ -414,13 +414,13 @@ export function Header({
           <button
             type="button"
             onClick={onEnterPlayMode}
-            aria-label="Play fullscreen Skirmish arcade game"
-            title="Play fullscreen vector-thrust skirmish (ESC to exit)"
+            aria-label="Play classic fullscreen Skirmish arcade game"
+            title="Play classic fullscreen vector-thrust skirmish (ESC to exit)"
             data-testid="play-toggle"
             className="hidden md:inline-flex items-center gap-2 px-4 py-2 text-sm font-semibold text-[#0D1218] bg-[#F59E0B] rounded-lg hover:bg-[#FBBF24] transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FDE68A] focus-visible:ring-offset-2 focus-visible:ring-offset-[#0D1218]"
           >
             <Play className="w-3.5 h-3.5 fill-current" aria-hidden="true" />
-            Play Skirmish
+            Play Classic
           </button>
 
           <button
@@ -448,7 +448,7 @@ export function Header({
               className="mb-2 min-h-[44px] w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-semibold text-[#0D1218] bg-[#F59E0B] rounded-lg hover:bg-[#FBBF24] transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FDE68A]"
             >
               <Play className="w-4 h-4 fill-current" aria-hidden="true" />
-              Play Skirmish
+              Play Classic
             </button>
 
             {navLinks.map((link) => (

@@ -6,6 +6,7 @@ import {
   type ExplorationStepResult,
   type ExplorationWorldContext,
 } from './explorationController';
+import { STANDARD_MODE_CONFIG, type GameConfig } from './gameConfigs';
 
 export interface Vec2 {
   x: number;
@@ -186,6 +187,8 @@ export interface Asteroid {
   vertices: Vec2[];
   crater?: { x: number; y: number; r: number };
   hitFlash: number;
+  hp: number;
+  maxHp: number;
 }
 
 export interface Spark {
@@ -221,9 +224,21 @@ export interface StarDot {
   phase: number;
 }
 
+export interface CavernProfile {
+  segmentWidth: number;
+  worldWidth: number;
+  worldHeight: number;
+  ceiling: number[];
+  floor: number[];
+}
+
 export interface SkirmishState {
   width: number;
   height: number;
+  worldWidth: number;
+  worldHeight: number;
+  camera: Vec2;
+  cavern: CavernProfile | null;
   time: number;
   nextId: number;
   mode: PilotMode;
@@ -253,6 +268,7 @@ export interface SkirmishState {
   stars: StarDot[];
   waveCooldown: number;
   exploration: ExplorationState;
+  config: GameConfig;
 }
 
 export const FX_STORAGE_KEY = 'jbradbury_fx_enabled_v1';
@@ -696,6 +712,87 @@ export function resolveCircleBounce(
   return { collided: true, nx, ny, x: sepX, y: sepY, vx: nextVx, vy: nextVy };
 }
 
+export function generateCavernProfile(
+  worldWidth: number,
+  worldHeight: number,
+  segmentWidth = 100,
+  minCorridorHeight = 320,
+  rng: () => number = Math.random
+): CavernProfile {
+  const safeW = Math.max(400, worldWidth);
+  const safeH = Math.max(minCorridorHeight + 180, worldHeight);
+  const safeSeg = Math.max(40, segmentWidth);
+  const segCount = Math.ceil(safeW / safeSeg);
+  const actualCount = segCount + 1;
+
+  const minTop = 84;
+  const maxBottom = safeH - 72;
+  const usableSpan = Math.max(minCorridorHeight + 40, maxBottom - minTop);
+  const targetGapMax = Math.min(usableSpan - 40, minCorridorHeight + 240);
+  const phase1 = randRange(rng, 0, Math.PI * 2);
+  const phase2 = randRange(rng, 0, Math.PI * 2);
+  const phase3 = randRange(rng, 0, Math.PI * 2);
+
+  const ceiling: number[] = [];
+  const floor: number[] = [];
+
+  for (let i = 0; i < actualCount; i += 1) {
+    const x = Math.min(safeW, i * safeSeg);
+    const t = x / safeW;
+    // Smooth undulating cave centerline with subtle organic ridge variation
+    const wave =
+      Math.sin(t * Math.PI * 2.6 + phase1) * 0.55 +
+      Math.sin(t * Math.PI * 5.8 + phase2) * 0.25 +
+      (rng() - 0.5) * 0.22;
+    const rawGap =
+      minCorridorHeight +
+      (targetGapMax - minCorridorHeight) * (0.45 + 0.35 * Math.sin(t * Math.PI * 3.8 + phase3) + (rng() - 0.5) * 0.2);
+    const gap = Math.max(minCorridorHeight, Math.min(usableSpan, rawGap));
+
+    // Keep the opening corridor comfortably wide and centered around mid-height
+    const introBlend = Math.min(1, x / 420);
+    const defaultMid = (minTop + maxBottom) * 0.5;
+    const maxMidShift = Math.max(0, (usableSpan - gap) * 0.48);
+    const desiredMid = defaultMid + wave * maxMidShift * introBlend;
+    const effGap = gap + (minCorridorHeight + 120 - gap) * (1 - introBlend) * 0.6;
+    const clampedGap = Math.max(minCorridorHeight, Math.min(usableSpan, effGap));
+
+    const ceilY = Math.max(minTop, Math.min(maxBottom - clampedGap, desiredMid - clampedGap * 0.5));
+    const floorY = ceilY + clampedGap;
+
+    ceiling.push(ceilY);
+    floor.push(floorY);
+  }
+
+  return {
+    segmentWidth: safeSeg,
+    worldWidth: safeW,
+    worldHeight: safeH,
+    ceiling,
+    floor,
+  };
+}
+
+export function sampleCavernBounds(
+  cavern: CavernProfile,
+  x: number
+): { ceilingY: number; floorY: number } {
+  const maxIndex = cavern.ceiling.length - 1;
+  if (maxIndex <= 0) {
+    return {
+      ceilingY: cavern.ceiling[0] ?? 84,
+      floorY: cavern.floor[0] ?? cavern.worldHeight - 72,
+    };
+  }
+  const clampedX = Math.max(0, Math.min(cavern.worldWidth, x));
+  const rawIdx = clampedX / cavern.segmentWidth;
+  const idx = Math.min(maxIndex - 1, Math.max(0, Math.floor(rawIdx)));
+  const frac = Math.max(0, Math.min(1, rawIdx - idx));
+  const ceilingY = cavern.ceiling[idx] + (cavern.ceiling[idx + 1] - cavern.ceiling[idx]) * frac;
+  const floorY = cavern.floor[idx] + (cavern.floor[idx + 1] - cavern.floor[idx]) * frac;
+  return { ceilingY, floorY };
+}
+
 export function spawnAsteroidsForMode(
   state: SkirmishState,
   playMode: boolean,
@@ -703,26 +800,42 @@ export function spawnAsteroidsForMode(
 ): void {
   const desiredCount = playMode
     ? state.width >= 900
-      ? SKIRMISH_LIMITS.playAsteroidsDesktop
-      : SKIRMISH_LIMITS.playAsteroidsMobile
+      ? state.config.asteroids.countDesktop
+      : state.config.asteroids.countMobile
     : SKIRMISH_LIMITS.autoAsteroids;
 
   const asteroids: Asteroid[] = [];
+  const boundW = playMode ? state.worldWidth : state.width;
+  const boundH = playMode ? state.worldHeight : state.height;
+  const cavern = playMode ? state.cavern : null;
   const clearance = playMode ? SKIRMISH_LIMITS.asteroidClearance : SKIRMISH_LIMITS.asteroidClearance + 25;
 
   for (let i = 0; i < desiredCount; i += 1) {
     const radius = playMode ? randRange(rng, 20, 38) : randRange(rng, 18, 28);
-    let placedX = state.width * 0.5;
-    let placedY = state.height * 0.5;
+    let placedX = boundW * 0.5;
+    let placedY = boundH * 0.5;
 
     for (let attempt = 0; attempt < 40; attempt += 1) {
-      let candX = randRange(rng, 56, Math.max(120, state.width - 56));
-      let candY = randRange(rng, playMode ? 110 : 120, Math.max(180, state.height - 64));
+      let candX = cavern
+        ? randRange(rng, Math.min(boundW - 80, 420), Math.max(460, boundW - 80))
+        : randRange(rng, 56, Math.max(120, boundW - 56));
+      let candY: number;
+      if (cavern) {
+        const bounds = sampleCavernBounds(cavern, candX);
+        const topSafe = bounds.ceilingY + radius + 24;
+        const botSafe = bounds.floorY - radius - 24;
+        candY =
+          botSafe > topSafe
+            ? randRange(rng, topSafe, botSafe)
+            : (bounds.ceilingY + bounds.floorY) * 0.5;
+      } else {
+        candY = randRange(rng, playMode ? 110 : 120, Math.max(180, boundH - 64));
+      }
 
       // Keep AUTO mode asteroids sparse in outer gutters
-      if (!playMode && state.width >= 1180) {
-        const gutter = Math.max(100, (state.width - 1080) * 0.5);
-        candX = rng() < 0.5 ? randRange(rng, 42, gutter) : randRange(rng, state.width - gutter, state.width - 42);
+      if (!playMode && boundW >= 1180) {
+        const gutter = Math.max(100, (boundW - 1080) * 0.5);
+        candX = rng() < 0.5 ? randRange(rng, 42, gutter) : randRange(rng, boundW - gutter, boundW - 42);
       }
 
       const farFromPlayer =
@@ -762,34 +875,120 @@ export function spawnAsteroidsForMode(
           }
         : undefined,
       hitFlash: 0,
+      hp: state.config.asteroids.hp,
+      maxHp: state.config.asteroids.hp,
     });
   }
 
   state.asteroids = asteroids;
 }
 
+function spawnEdgeAsteroid(
+  state: SkirmishState,
+  rng: () => number = Math.random
+): void {
+  const boundW = state.fullscreenPlay ? state.worldWidth : state.width;
+  const boundH = state.fullscreenPlay ? state.worldHeight : state.height;
+  const radius = randRange(rng, 20, 38);
+  const edge = Math.floor(rng() * 4);
+  const margin = radius + 12;
+  let x = boundW * 0.5;
+  let y = boundH * 0.5;
+
+  if (edge === 0) {
+    x = randRange(rng, margin, Math.max(margin + 10, boundW - margin));
+    y = -radius * 0.8;
+  } else if (edge === 1) {
+    x = boundW + radius * 0.8;
+    y = randRange(rng, margin, Math.max(margin + 10, boundH - margin));
+  } else if (edge === 2) {
+    x = randRange(rng, margin, Math.max(margin + 10, boundW - margin));
+    y = boundH + radius * 0.8;
+  } else {
+    x = -radius * 0.8;
+    y = randRange(rng, margin, Math.max(margin + 10, boundH - margin));
+  }
+
+  const targetX = randRange(rng, boundW * 0.25, boundW * 0.75);
+  const targetY = randRange(rng, boundH * 0.25, boundH * 0.75);
+  const driftAngle = Math.atan2(targetY - y, targetX - x) + randRange(rng, -0.35, 0.35);
+  const driftSpeed = randRange(rng, 18, 36);
+  const hasCrater = rng() < 0.65;
+
+  state.asteroids.push({
+    id: state.nextId++,
+    x,
+    y,
+    vx: Math.cos(driftAngle) * driftSpeed,
+    vy: Math.sin(driftAngle) * driftSpeed,
+    angle: randRange(rng, 0, Math.PI * 2),
+    vAngle: randRange(rng, -0.32, 0.32),
+    radius,
+    vertices: generateAsteroidVertices(radius, rng),
+    crater: hasCrater
+      ? {
+          x: randRange(rng, -radius * 0.28, radius * 0.28),
+          y: randRange(rng, -radius * 0.28, radius * 0.28),
+          r: radius * randRange(rng, 0.2, 0.32),
+        }
+      : undefined,
+    hitFlash: 0,
+    hp: state.config.asteroids.hp,
+    maxHp: state.config.asteroids.hp,
+  });
+}
+
 export function startPlaySession(
   state: SkirmishState,
   bestScore: number,
   rng: () => number = Math.random,
-  initialLevel = 1
+  initialLevel = 1,
+  config: GameConfig = STANDARD_MODE_CONFIG
 ): void {
+  state.config = config;
   state.fullscreenPlay = true;
+  state.worldWidth = config.world?.width ?? state.width;
+  state.worldHeight = config.world?.height ?? state.height;
+  state.cavern =
+    config.world?.kind === 'cavern'
+      ? generateCavernProfile(
+          state.worldWidth,
+          state.worldHeight,
+          config.world.cavern?.segmentWidth ?? 100,
+          config.world.cavern?.minCorridorHeight ?? 320,
+          rng
+        )
+      : null;
   state.bestScore = Math.max(0, Math.floor(bestScore));
   resetArcadeStats(state);
   state.mode = 'manual';
+  state.manualBlend = 1;
   state.manualIdleTimer = 0;
   state.player.fireCooldown = 0;
   state.player.thrustCharge = 0;
   state.player.weapon = null;
   state.player.weaponTimer = 0;
-  // Center ship safely with clean clearance for the selected wave
-  state.player.x = state.width * 0.5;
-  state.player.y = state.height * 0.56;
+  // Center ship safely inside starting corridor (cavern) or arena center
+  if (state.cavern) {
+    const startX = Math.min(220, state.worldWidth * 0.5);
+    const bounds = sampleCavernBounds(state.cavern, startX);
+    state.player.x = startX;
+    state.player.y = (bounds.ceilingY + bounds.floorY) * 0.5;
+    state.player.angle = 0;
+  } else {
+    state.player.x = state.worldWidth * 0.5;
+    state.player.y = state.worldHeight * 0.56;
+    state.player.angle = -Math.PI * 0.5;
+  }
   state.player.vx = 0;
   state.player.vy = 0;
-  state.player.angle = -Math.PI * 0.5;
   state.player.targetAngle = state.player.angle;
+  const maxCamX = Math.max(0, state.worldWidth - state.width);
+  const maxCamY = Math.max(0, state.worldHeight - state.height);
+  state.camera = {
+    x: Math.max(0, Math.min(maxCamX, state.player.x - state.width * 0.5)),
+    y: Math.max(0, Math.min(maxCamY, state.player.y - state.height * 0.5)),
+  };
   state.drones = [];
   state.powerDrops = [];
   state.projectiles = [];
@@ -866,6 +1065,11 @@ export function exitPlaySession(
   state.waveCooldown = 0.8;
   resetExplorationState(state.exploration, Math.random, true);
   state.exploration.ripples = [];
+  state.config = STANDARD_MODE_CONFIG;
+  state.worldWidth = state.width;
+  state.worldHeight = state.height;
+  state.camera = { x: 0, y: 0 };
+  state.cavern = null;
   spawnAsteroidsForMode(state, false, rng);
 }
 
@@ -882,6 +1086,10 @@ export function createInitialSkirmishState(
   const state: SkirmishState = {
     width: safeW,
     height: safeH,
+    worldWidth: safeW,
+    worldHeight: safeH,
+    camera: { x: 0, y: 0 },
+    cavern: null,
     time: 0,
     nextId: 1,
     mode: 'auto',
@@ -929,6 +1137,7 @@ export function createInitialSkirmishState(
     stars: buildStars(safeW, safeH, rng),
     waveCooldown: 0.9,
     exploration: createInitialExplorationState(),
+    config: STANDARD_MODE_CONFIG,
   };
 
   spawnAsteroidsForMode(state, false, rng);
@@ -946,26 +1155,43 @@ export function resizeSkirmishState(
   const scaleX = state.width > 0 ? safeW / state.width : 1;
   const scaleY = state.height > 0 ? safeH / state.height : 1;
 
+  const hasExplicitWorldW = state.fullscreenPlay && state.config.world?.width !== undefined;
+  const hasExplicitWorldH = state.fullscreenPlay && state.config.world?.height !== undefined;
   state.width = safeW;
   state.height = safeH;
+  if (!hasExplicitWorldW) {
+    state.worldWidth = safeW;
+  }
+  if (!hasExplicitWorldH) {
+    state.worldHeight = safeH;
+  }
+  const boundW = state.fullscreenPlay ? state.worldWidth : safeW;
+  const boundH = state.fullscreenPlay ? state.worldHeight : safeH;
+  const effScaleX = hasExplicitWorldW ? 1 : scaleX;
+  const effScaleY = hasExplicitWorldH ? 1 : scaleY;
+
   state.anchors = getPatrolAnchors(safeW, safeH);
   state.player.anchorIndex = state.player.anchorIndex % Math.max(1, state.anchors.length);
-  state.player.x = Math.max(18, Math.min(safeW - 18, state.player.x * scaleX));
-  state.player.y = Math.max(72, Math.min(safeH - 24, state.player.y * scaleY));
+  state.player.x = Math.max(18, Math.min(boundW - 18, state.player.x * effScaleX));
+  state.player.y = Math.max(72, Math.min(boundH - 24, state.player.y * effScaleY));
 
   for (const asteroid of state.asteroids) {
-    asteroid.x = Math.max(24, Math.min(safeW - 24, asteroid.x * scaleX));
-    asteroid.y = Math.max(76, Math.min(safeH - 36, asteroid.y * scaleY));
+    asteroid.x = Math.max(24, Math.min(boundW - 24, asteroid.x * effScaleX));
+    asteroid.y = Math.max(76, Math.min(boundH - 36, asteroid.y * effScaleY));
   }
 
   for (const drone of state.drones) {
-    drone.x = Math.max(-80, Math.min(safeW + 80, drone.x * scaleX));
-    drone.y = Math.max(-80, Math.min(safeH + 80, drone.y * scaleY));
-    drone.targetX = Math.max(24, Math.min(safeW - 24, drone.targetX * scaleX));
-    drone.targetY = Math.max(84, Math.min(safeH - 36, drone.targetY * scaleY));
+    drone.x = Math.max(-80, Math.min(boundW + 80, drone.x * effScaleX));
+    drone.y = Math.max(-80, Math.min(boundH + 80, drone.y * effScaleY));
+    drone.targetX = Math.max(24, Math.min(boundW - 24, drone.targetX * effScaleX));
+    drone.targetY = Math.max(84, Math.min(boundH - 36, drone.targetY * effScaleY));
   }
 
-  resizePowerDrops(state, scaleX, scaleY);
+  resizePowerDrops(state, effScaleX, effScaleY);
+  const maxCamX = Math.max(0, state.worldWidth - safeW);
+  const maxCamY = Math.max(0, state.worldHeight - safeH);
+  state.camera.x = Math.max(0, Math.min(maxCamX, state.camera.x));
+  state.camera.y = Math.max(0, Math.min(maxCamY, state.camera.y));
   state.stars = buildStars(safeW, safeH, rng);
 }
 
@@ -1277,7 +1503,7 @@ export function spawnPowerDrop(
     x,
     y,
     weapon: weapons[Math.floor(rng() * weapons.length)],
-    life: POWER_DROP_LIFETIME,
+    life: state.config.drops.lifetimeSeconds,
   };
   state.powerDrops.push(drop);
   return drop;
@@ -1500,12 +1726,20 @@ function updatePlayer(
     events.playerBraking = state.mode === 'manual' && Boolean(manualInput?.brake);
   }
 
+  // Apply optional per-config gravity in manual fullscreen play mode
+  if (state.fullscreenPlay && state.mode === 'manual') {
+    ax += state.config.physics?.gravityX ?? 0;
+    ay += state.config.physics?.gravityY ?? 0;
+  }
+
   // Integrate velocity with soft space drag (gentler damping in manual for weighty inertia)
   player.vx += ax * dt;
   player.vy += ay * dt;
   const arrivalBrake =
     state.mode === 'auto' && explorationResult?.arrivalDamping ? -2.75 : -1.55;
-  const damping = Math.exp((state.mode === 'manual' ? -0.92 : arrivalBrake) * dt);
+  const manualDrag =
+    state.fullscreenPlay ? (state.config.physics?.dragManual ?? 0.92) : 0.92;
+  const damping = Math.exp((state.mode === 'manual' ? -manualDrag : arrivalBrake) * dt);
   player.vx *= damping;
   player.vy *= damping;
 
@@ -1514,9 +1748,13 @@ function updatePlayer(
     explorationResult?.focused && player.evadeTimer <= 0
       ? Math.max(38, Math.min(142, 92 * explorationResult.speedMultiplier))
       : 92;
+  const manualMaxSpeed =
+    state.fullscreenPlay && state.config.physics?.maxSpeedManual !== undefined
+      ? state.config.physics.maxSpeedManual
+      : 235 + 115 * easedCharge;
   const maxSpeed =
     state.mode === 'manual'
-      ? 235 + 115 * easedCharge
+      ? manualMaxSpeed
       : player.evadeTimer > 0
       ? 185
       : exploreMaxSpeed;
@@ -1530,11 +1768,13 @@ function updatePlayer(
   player.x += player.vx * dt;
   player.y += player.vy * dt;
 
-  // Soft elastic edge bounce so the ship stays visible inside viewport bounds
+  // Soft elastic edge bounce so the ship stays visible inside world/viewport bounds
+  const boundW = state.fullscreenPlay ? state.worldWidth : state.width;
+  const boundH = state.fullscreenPlay ? state.worldHeight : state.height;
   const minX = 20;
-  const maxX = Math.max(minX + 10, state.width - 20);
+  const maxX = Math.max(minX + 10, boundW - 20);
   const minY = state.fullscreenPlay ? 64 : 76;
-  const maxY = Math.max(minY + 10, state.height - 24);
+  const maxY = Math.max(minY + 10, boundH - 24);
   const bounce = 0.65;
 
   if (player.x < minX) {
@@ -1544,7 +1784,32 @@ function updatePlayer(
     player.x = maxX;
     if (player.vx > 0) player.vx = -player.vx * bounce;
   }
-  if (player.y < minY) {
+
+  if (state.fullscreenPlay && state.cavern) {
+    const wallBounce = state.config.world?.cavern?.wallBounce ?? 0.45;
+    const { ceilingY, floorY } = sampleCavernBounds(state.cavern, player.x);
+    const ceilLimit = ceilingY + SKIRMISH_LIMITS.shipRadius;
+    const floorLimit = floorY - SKIRMISH_LIMITS.shipRadius;
+    if (player.y < ceilLimit) {
+      player.y = ceilLimit;
+      if (player.vy < 0) {
+        const impact = Math.abs(player.vy);
+        player.vy = -player.vy * wallBounce;
+        if (impact > 18) {
+          emitBurst(state, player.x, ceilingY + 2, 'amber', 5, 22, 68, rng);
+        }
+      }
+    } else if (player.y > floorLimit) {
+      player.y = floorLimit;
+      if (player.vy > 0) {
+        const impact = Math.abs(player.vy);
+        player.vy = -player.vy * wallBounce;
+        if (impact > 18) {
+          emitBurst(state, player.x, floorY - 2, 'amber', 5, 22, 68, rng);
+        }
+      }
+    }
+  } else if (player.y < minY) {
     player.y = minY;
     if (player.vy < 0) player.vy = -player.vy * bounce;
   } else if (player.y > maxY) {
@@ -1645,9 +1910,12 @@ function updateDrones(
       dr.shotCooldown = Math.max(dr.shotCooldown, randRange(rng, 0.85, 1.45));
     }
 
+    const droneBoundW = state.fullscreenPlay ? state.worldWidth : state.width;
+    const droneBoundH = state.fullscreenPlay ? state.worldHeight : state.height;
+
     if (dr.phase === 'enter') {
-      const targetX = isManual ? Math.max(44, Math.min(state.width - 44, player.x + (dr.x < player.x ? -dr.orbitRadius : dr.orbitRadius))) : dr.targetX;
-      const targetY = isManual ? Math.max(98, Math.min(state.height - 48, player.y + Math.sin(dr.id * 1.7) * 80)) : dr.targetY;
+      const targetX = isManual ? Math.max(44, Math.min(droneBoundW - 44, player.x + (dr.x < player.x ? -dr.orbitRadius : dr.orbitRadius))) : dr.targetX;
+      const targetY = isManual ? Math.max(98, Math.min(droneBoundH - 48, player.y + Math.sin(dr.id * 1.7) * 80)) : dr.targetY;
       const dx = targetX - dr.x;
       const dy = targetY - dr.y;
       const d = Math.hypot(dx, dy) || 1;
@@ -1766,23 +2034,33 @@ function updateDrones(
         }
       }
 
-      // Keep drones inside visible screen bounds instead of fleeing to edges
+      // Keep drones inside visible world/corridor bounds instead of fleeing into rock
       const padX = 48;
-      const padTop = 98;
-      const padBottom = 46;
+      const droneBounds =
+        state.fullscreenPlay && state.cavern ? sampleCavernBounds(state.cavern, dr.x) : null;
+      const padTop = droneBounds ? droneBounds.ceilingY + dr.radius + 16 : 98;
+      const padBottom = droneBounds ? droneBounds.floorY - dr.radius - 16 : droneBoundH - 46;
       if (dr.x < padX) desiredVx += (padX - dr.x) * 3.8;
-      if (dr.x > state.width - padX) desiredVx -= (dr.x - (state.width - padX)) * 3.8;
+      if (dr.x > droneBoundW - padX) desiredVx -= (dr.x - (droneBoundW - padX)) * 3.8;
       if (dr.y < padTop) desiredVy += (padTop - dr.y) * 3.8;
-      if (dr.y > state.height - padBottom) desiredVy -= (dr.y - (state.height - padBottom)) * 3.8;
+      if (dr.y > padBottom) desiredVy -= (dr.y - padBottom) * 3.8;
 
       dr.vx += (desiredVx - dr.vx) * Math.min(1, dt * 2.6);
       dr.vy += (desiredVy - dr.vy) * Math.min(1, dt * 2.6);
       dr.x += dr.vx * dt;
       dr.y += dr.vy * dt;
 
-      // Clamp hard outer margin slightly inside viewport
-      dr.x = Math.max(24, Math.min(state.width - 24, dr.x));
-      dr.y = Math.max(82, Math.min(state.height - 28, dr.y));
+      // Clamp hard outer margin slightly inside world/corridor
+      dr.x = Math.max(24, Math.min(droneBoundW - 24, dr.x));
+      if (state.fullscreenPlay && state.cavern) {
+        const clampedBounds = sampleCavernBounds(state.cavern, dr.x);
+        dr.y = Math.max(
+          clampedBounds.ceilingY + dr.radius + 6,
+          Math.min(clampedBounds.floorY - dr.radius - 6, dr.y)
+        );
+      } else {
+        dr.y = Math.max(82, Math.min(droneBoundH - 28, dr.y));
+      }
 
       // Telegraphed shot cycle tailored to enemy archetype
       if (dr.skirmishTelegraph > 0) {
@@ -1920,6 +2198,8 @@ function updateAsteroids(
 ): void {
   const { asteroids, player, drones } = state;
   const playActive = state.fullscreenPlay;
+  const boundW = playActive ? state.worldWidth : state.width;
+  const boundH = playActive ? state.worldHeight : state.height;
 
   for (const ast of asteroids) {
     ast.hitFlash = Math.max(0, ast.hitFlash - dt * 3.8);
@@ -1927,12 +2207,35 @@ function updateAsteroids(
     ast.y += ast.vy * dt;
     ast.angle = normalizeAngle(ast.angle + ast.vAngle * dt);
 
-    // Clean screen-edge wrapping with generous margin
-    const pad = ast.radius + 16;
-    if (ast.x < -pad) ast.x = state.width + pad;
-    else if (ast.x > state.width + pad) ast.x = -pad;
-    if (ast.y < -pad) ast.y = state.height + pad;
-    else if (ast.y > state.height + pad) ast.y = -pad;
+    if (playActive && state.cavern) {
+      // Keep cavern rocks bouncing inside corridor bounds instead of wrapping vertically
+      const wallMinX = ast.radius + 6;
+      const wallMaxX = Math.max(wallMinX + 10, boundW - ast.radius - 6);
+      if (ast.x < wallMinX) {
+        ast.x = wallMinX;
+        if (ast.vx < 0) ast.vx = -ast.vx;
+      } else if (ast.x > wallMaxX) {
+        ast.x = wallMaxX;
+        if (ast.vx > 0) ast.vx = -ast.vx;
+      }
+      const { ceilingY, floorY } = sampleCavernBounds(state.cavern, ast.x);
+      const ceilLimit = ceilingY + ast.radius + 2;
+      const floorLimit = floorY - ast.radius - 2;
+      if (ast.y < ceilLimit) {
+        ast.y = ceilLimit;
+        if (ast.vy < 0) ast.vy = -ast.vy * 0.92;
+      } else if (ast.y > floorLimit) {
+        ast.y = floorLimit;
+        if (ast.vy > 0) ast.vy = -ast.vy * 0.92;
+      }
+    } else {
+      // Clean world/screen-edge wrapping with generous margin
+      const pad = ast.radius + 16;
+      if (ast.x < -pad) ast.x = boundW + pad;
+      else if (ast.x > boundW + pad) ast.x = -pad;
+      if (ast.y < -pad) ast.y = boundH + pad;
+      else if (ast.y > boundH + pad) ast.y = -pad;
+    }
 
     // Solid bounce/deflection with player ship (no instant death or stuck overlapping)
     const shipBounce = resolveCircleBounce(
@@ -1996,6 +2299,14 @@ function updateAsteroids(
       }
     }
   }
+
+  if (
+    playActive &&
+    state.config.asteroids.respawnWhenLow &&
+    asteroids.length < state.config.asteroids.minCountPlay
+  ) {
+    spawnEdgeAsteroid(state, rng);
+  }
 }
 
 function updateProjectiles(
@@ -2005,6 +2316,9 @@ function updateProjectiles(
   events?: StepEvents
 ): void {
   const { projectiles, drones, asteroids, player } = state;
+
+  const boundW = state.fullscreenPlay ? state.worldWidth : state.width;
+  const boundH = state.fullscreenPlay ? state.worldHeight : state.height;
 
   for (let i = projectiles.length - 1; i >= 0; i -= 1) {
     const p = projectiles[i];
@@ -2017,17 +2331,65 @@ function updateProjectiles(
     let remove =
       p.life <= 0 ||
       p.x < -40 ||
-      p.x > state.width + 40 ||
+      p.x > boundW + 40 ||
       p.y < -40 ||
-      p.y > state.height + 40;
+      p.y > boundH + 40;
 
-    // Indestructible asteroids block and spark both player and drone shots
+    if (!remove && state.fullscreenPlay && state.cavern) {
+      const { ceilingY, floorY } = sampleCavernBounds(state.cavern, p.x);
+      if (p.y <= ceilingY || p.y >= floorY) {
+        emitBurst(
+          state,
+          p.x,
+          p.y <= ceilingY ? ceilingY + 1 : floorY - 1,
+          p.owner === 'player' ? 'gold' : 'slate',
+          4,
+          20,
+          62,
+          rng
+        );
+        remove = true;
+      }
+    }
+
+    // Asteroids block/spark shots; destructible boulders take damage and shatter in play mode
     if (!remove) {
-      for (const ast of asteroids) {
+      for (let aIdx = asteroids.length - 1; aIdx >= 0; aIdx -= 1) {
+        const ast = asteroids[aIdx];
         if (distToSegment(ast.x, ast.y, prevX, prevY, p.x, p.y) <= ast.radius) {
           ast.hitFlash = Math.max(ast.hitFlash, 0.9);
           emitBurst(state, p.x, p.y, p.owner === 'player' ? 'gold' : 'slate', 4, 24, 68, rng);
           if (events) events.asteroidShotHit = true;
+
+          if (
+            p.owner === 'player' &&
+            state.fullscreenPlay &&
+            state.config.asteroids.destructible
+          ) {
+            ast.hp -= p.damage ?? 1;
+            if (ast.hp <= 0) {
+              const heavy = ast.radius >= 30;
+              asteroids.splice(aIdx, 1);
+              state.score += state.config.asteroids.scoreValue;
+              if (state.score > state.bestScore) {
+                state.bestScore = state.score;
+              }
+              emitWireframeShatter(state, ast.x, ast.y, 'rose', ast.radius, rng, heavy);
+              if (events) {
+                events.enemyDestroyed = true;
+                if (heavy) events.destroyedHeavy = true;
+              }
+              if (
+                (state.config.drops.source === 'asteroids' ||
+                  state.config.drops.source === 'both') &&
+                rng() < state.config.drops.chance
+              ) {
+                spawnPowerDrop(state, ast.x, ast.y, rng);
+                if (events) events.powerDropSpawned = true;
+              }
+            }
+          }
+
           remove = true;
           break;
         }
@@ -2068,7 +2430,12 @@ function updateProjectiles(
                 dr.archetype,
                 state.fullscreenPlay ? state.wave : 1
               );
-              if (state.fullscreenPlay && rng() < 0.24) {
+              if (
+                state.fullscreenPlay &&
+                (state.config.drops.source === 'enemies' ||
+                  state.config.drops.source === 'both') &&
+                rng() < state.config.drops.chance
+              ) {
                 spawnPowerDrop(state, dr.x, dr.y, rng);
                 if (events) events.powerDropSpawned = true;
               }
@@ -2127,11 +2494,11 @@ function updatePowerDrops(
     if (
       state.fullscreenPlay &&
       state.mode === 'manual' &&
-      isThrusting &&
+      (!state.config.drops.requireThrustToCollect || isThrusting) &&
       dist(state.player.x, state.player.y, drop.x, drop.y) <= SKIRMISH_LIMITS.shipRadius + 11
     ) {
       state.player.weapon = drop.weapon;
-      state.player.weaponTimer = POWER_DROP_LIFETIME;
+      state.player.weaponTimer = state.config.drops.lifetimeSeconds;
       state.powerDrops.splice(i, 1);
       emitBurst(state, drop.x, drop.y, 'gold', 12, 34, 104, rng);
       if (events) events.powerUpCollected = true;
@@ -2140,9 +2507,11 @@ function updatePowerDrops(
 }
 
 function resizePowerDrops(state: SkirmishState, scaleX: number, scaleY: number): void {
+  const boundW = state.fullscreenPlay ? state.worldWidth : state.width;
+  const boundH = state.fullscreenPlay ? state.worldHeight : state.height;
   for (const drop of state.powerDrops) {
-    drop.x = Math.max(12, Math.min(state.width - 12, drop.x * scaleX));
-    drop.y = Math.max(72, Math.min(state.height - 12, drop.y * scaleY));
+    drop.x = Math.max(12, Math.min(boundW - 12, drop.x * scaleX));
+    drop.y = Math.max(72, Math.min(boundH - 12, drop.y * scaleY));
   }
 }
 
@@ -2281,17 +2650,17 @@ export function stepSkirmishState(
     state.waveQueue.length === 0 &&
     state.drones.length === 0
   ) {
-    const bonus = getWaveClearBonus(state.wave);
+    const bonus = state.config.waves.clearBonusBase + (Math.max(1, Math.floor(state.wave)) - 1) * 50;
     state.score += bonus;
     if (state.score > state.bestScore) {
       state.bestScore = state.score;
     }
-    if (state.wave >= MAX_DIFFICULTY_LEVEL) {
+    if (state.wave >= state.config.waves.maxLevel) {
       state.wavePhase = 'complete';
       state.waveBreatherTimer = 0;
       state.waveBannerTimer = Number.POSITIVE_INFINITY;
       state.waveBannerText = 'SECTOR CLEARED';
-      state.waveBannerSubtext = `ALL ${MAX_DIFFICULTY_LEVEL} LEVELS COMPLETE · +${bonus} BONUS`;
+      state.waveBannerSubtext = `ALL ${state.config.waves.maxLevel} LEVELS COMPLETE · +${bonus} BONUS`;
       if (events) events.sectorCleared = true;
     } else {
       state.wavePhase = 'breather';
@@ -2305,4 +2674,19 @@ export function stepSkirmishState(
 
   updateSparks(state, dt);
   updateShards(state, dt);
+
+  if (state.fullscreenPlay) {
+    const maxCamX = Math.max(0, state.worldWidth - state.width);
+    const maxCamY = Math.max(0, state.worldHeight - state.height);
+    const targetCamX = Math.max(0, Math.min(maxCamX, state.player.x - state.width * 0.5));
+    const targetCamY = Math.max(0, Math.min(maxCamY, state.player.y - state.height * 0.5));
+    const smoothing = state.config.world?.cameraSmoothing ?? 6;
+    // Interpret values in (0, 1] as a per-60Hz-frame lerp factor; larger values as rate/sec
+    const lerpT =
+      smoothing > 0 && smoothing <= 1
+        ? 1 - Math.pow(1 - smoothing, dt * 60)
+        : Math.min(1, Math.max(0, smoothing * dt));
+    state.camera.x = Math.max(0, Math.min(maxCamX, state.camera.x + (targetCamX - state.camera.x) * lerpT));
+    state.camera.y = Math.max(0, Math.min(maxCamY, state.camera.y + (targetCamY - state.camera.y) * lerpT));
+  }
 }

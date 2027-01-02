@@ -8,6 +8,7 @@ import { Hero } from './components/Hero';
 import { LocalAppsSection } from './components/LocalAppsSection';
 import { ManageAppsModal } from './components/ManageAppsModal';
 import { MobileControlsOverlay } from './components/MobileControlsOverlay';
+import { STANDARD_MODE_CONFIG, type GameConfig } from './utils/gameConfigs';
 import { loadLocalApps, type LocalAppEntry } from './utils/localApps';
 import {
   SkirmishCanvas,
@@ -56,7 +57,6 @@ import {
   normalizeApps,
 } from './utils/appCatalog';
 import {
-  BEST_SCORE_STORAGE_KEY,
   FX_STORAGE_KEY,
   MAX_DIFFICULTY_LEVEL,
   createEmptyManualInput,
@@ -212,12 +212,16 @@ function loadInitialTrackId(): string {
   }
 }
 
-function loadInitialBestScore(): number {
+function loadBestScoreForConfig(config: GameConfig): number {
   try {
-    return readStoredBestScore(window.localStorage.getItem(BEST_SCORE_STORAGE_KEY));
+    return readStoredBestScore(window.localStorage.getItem(config.storageKey));
   } catch {
     return 0;
   }
+}
+
+function loadInitialBestScore(): number {
+  return loadBestScoreForConfig(STANDARD_MODE_CONFIG);
 }
 
 function loadInitialControlScheme(): MobileControlScheme {
@@ -263,6 +267,9 @@ export default function App() {
   const [playMode, setPlayMode] = useState(false);
   const [selectedLevel, setSelectedLevel] = useState(1);
   const [levelRequest, setLevelRequest] = useState<LevelRequest | null>(null);
+  const [activeConfig, setActiveConfig] = useState<GameConfig>(STANDARD_MODE_CONFIG);
+  const activeConfigRef = useRef<GameConfig>(activeConfig);
+  activeConfigRef.current = activeConfig;
   const [bestScore, setBestScore] = useState<number>(loadInitialBestScore);
   const [hudStats, setHudStats] = useState<ArcadeHudStats>(() => ({
     score: 0,
@@ -303,7 +310,7 @@ export default function App() {
     pendingClick: null,
   });
   const clickIdCounterRef = useRef<number>(0);
-  const heroViewfinderRef = useRef<HTMLButtonElement | null>(null);
+  const heroViewfinderRef = useRef<HTMLElement | null>(null);
   const viewfinderPulseStateRef = useRef<ViewfinderPulseState>(createViewfinderPulseState());
   const thrustBarRef = useRef<HTMLDivElement | null>(null);
   const controlsMenuRef = useRef<HTMLDivElement | null>(null);
@@ -772,7 +779,7 @@ export default function App() {
     setBestScore((prev) => {
       if (stats.bestScore > prev) {
         try {
-          window.localStorage.setItem(BEST_SCORE_STORAGE_KEY, String(stats.bestScore));
+          window.localStorage.setItem(activeConfigRef.current.storageKey, String(stats.bestScore));
         } catch {
           // Ignore storage quota errors.
         }
@@ -790,18 +797,22 @@ export default function App() {
     setLevelRequest((prev) => ({ level: clamped, nonce: (prev?.nonce ?? 0) + 1 }));
   }, []);
 
-  const handleEnterPlayMode = useCallback(() => {
+  const handleEnterPlayMode = useCallback((config: GameConfig = STANDARD_MODE_CONFIG) => {
     setSelectedIndex(null);
     setManageOpen(false);
     sfxEngineRef.current?.unlockFromGesture();
     sfxEngineRef.current?.triggerEvent('waveStarted');
+    const nextBestScore = loadBestScoreForConfig(config);
+    activeConfigRef.current = config;
+    setActiveConfig(config);
+    setBestScore(nextBestScore);
     const startLevel = 1;
     const banner = getWaveBannerInfo(startLevel);
     setSelectedLevel(startLevel);
     setLevelRequest(null);
     setHudStats({
       score: 0,
-      bestScore,
+      bestScore: nextBestScore,
       destroyedCount: 0,
       wave: startLevel,
       wavePhase: 'active',
@@ -826,7 +837,7 @@ export default function App() {
     } catch {
       // Ignore fullscreen permission errors.
     }
-  }, [bestScore]);
+  }, []);
 
   const handleSelectControlScheme = useCallback((scheme: MobileControlScheme) => {
     setControlScheme(scheme);
@@ -1204,6 +1215,7 @@ export default function App() {
         pilotMode={pilotMode}
         onPilotModeChange={setPilotMode}
         playMode={playMode}
+        activeConfig={activeConfig}
         initialBestScore={bestScore}
         selectedLevel={selectedLevel}
         levelRequest={levelRequest}
@@ -1232,7 +1244,7 @@ export default function App() {
           onToggleFx={handleToggleFx}
           pilotMode={pilotMode}
           onTogglePilotMode={handleTogglePilotMode}
-          onEnterPlayMode={handleEnterPlayMode}
+          onEnterPlayMode={() => handleEnterPlayMode(STANDARD_MODE_CONFIG)}
           sfxEnabled={sfxEnabled}
           sfxVolume={sfxVolume}
           onToggleSfx={handleToggleSfx}
@@ -1256,6 +1268,8 @@ export default function App() {
             totalApps={apps.length}
             publishedCount={publishedApps.length}
             bestScore={bestScore}
+            activeConfigId={activeConfig.id}
+            playMode={playMode}
             onEnterPlayMode={handleEnterPlayMode}
             viewfinderRef={heroViewfinderRef}
           />

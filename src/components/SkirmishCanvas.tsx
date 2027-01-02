@@ -13,6 +13,7 @@ import {
   startPlaySession,
   stepSkirmishState,
   type Asteroid,
+  type CavernProfile,
   type Drone,
   type ManualInput,
   type PilotMode,
@@ -26,6 +27,7 @@ import {
   type WavePhase,
   type WireframeShard,
 } from '../utils/skirmishEngine';
+import { STANDARD_MODE_CONFIG, type GameConfig } from '../utils/gameConfigs';
 import { canTriggerHaptic, triggerHaptic } from '../utils/mobileControls';
 import {
   createEmptyGamepadEdgeState,
@@ -87,6 +89,7 @@ interface SkirmishCanvasProps {
   pilotMode: PilotMode;
   onPilotModeChange: (mode: PilotMode) => void;
   playMode?: boolean;
+  activeConfig?: GameConfig;
   initialBestScore?: number;
   selectedLevel?: number;
   levelRequest?: LevelRequest | null;
@@ -127,20 +130,30 @@ function getSparkRgb(color: Spark['color']): string {
   return PALETTE.slate;
 }
 
-function drawMarginMarks(ctx: CanvasRenderingContext2D, w: number, h: number): void {
+function drawMarginMarks(
+  ctx: CanvasRenderingContext2D,
+  w: number,
+  h: number,
+  camX = 0,
+  camY = 0
+): void {
   if (w < 1180) return;
   ctx.save();
   ctx.strokeStyle = rgba(PALETTE.slate, 0.08);
   ctx.lineWidth = 1;
 
-  // Delicate oscilloscope gutter ticks on outer desktop edges
+  // Delicate oscilloscope gutter ticks on outer desktop edges with subtle parallax when scrolling
+  const shiftX = Math.max(-6, Math.min(6, -(camX * 0.02) % 12));
+  const rawShiftY = -(camY * 0.08) % h;
   const ticksY = [h * 0.22, h * 0.5, h * 0.78];
-  for (const y of ticksY) {
+  for (const baseY of ticksY) {
+    const wrapped = (baseY + rawShiftY) % h;
+    const y = wrapped < 0 ? wrapped + h : wrapped;
     ctx.beginPath();
-    ctx.moveTo(16, y);
-    ctx.lineTo(30, y);
-    ctx.moveTo(w - 30, y);
-    ctx.lineTo(w - 16, y);
+    ctx.moveTo(16 + shiftX, y);
+    ctx.lineTo(30 + shiftX, y);
+    ctx.moveTo(w - 30 + shiftX, y);
+    ctx.lineTo(w - 16 + shiftX, y);
     ctx.stroke();
   }
   ctx.restore();
@@ -154,18 +167,28 @@ function drawStars(
 ): void {
   const minY = 66;
   const spanY = Math.max(120, state.height - minY - 12);
-  const parallaxOffset = enableParallax && !state.fullscreenPlay ? scrollY * 0.05 : 0;
+  const parallaxX = enableParallax && state.fullscreenPlay ? state.camera.x * 0.08 : 0;
+  const parallaxY = enableParallax
+    ? state.fullscreenPlay
+      ? state.camera.y * 0.08
+      : scrollY * 0.05
+    : 0;
 
   for (const star of state.stars) {
     const twinkle = 0.65 + 0.35 * Math.sin(state.time * 1.15 + star.phase);
+    let x = star.x;
     let y = star.y;
-    if (parallaxOffset !== 0) {
-      const shifted = (star.y - minY - parallaxOffset) % spanY;
-      y = minY + (shifted < 0 ? shifted + spanY : shifted);
+    if (parallaxX !== 0) {
+      const shiftedX = (star.x - parallaxX) % state.width;
+      x = shiftedX < 0 ? shiftedX + state.width : shiftedX;
+    }
+    if (parallaxY !== 0) {
+      const shiftedY = (star.y - minY - parallaxY) % spanY;
+      y = minY + (shiftedY < 0 ? shiftedY + spanY : shiftedY);
     }
     ctx.fillStyle = rgba(PALETTE.slate, star.baseAlpha * twinkle);
     ctx.beginPath();
-    ctx.arc(star.x, y, star.radius, 0, Math.PI * 2);
+    ctx.arc(x, y, star.radius, 0, Math.PI * 2);
     ctx.fill();
   }
 }
@@ -574,6 +597,27 @@ function drawAsteroid(
   }
 
   ctx.restore();
+
+  // Render compact rose/slate HP pips beneath damaged destructible boulders
+  if (isPlayMode && ast.maxHp < 100 && ast.hp < ast.maxHp) {
+    const totalPips = Math.max(1, Math.min(8, ast.maxHp));
+    const filledPips = Math.max(0, Math.min(totalPips, Math.ceil(ast.hp)));
+    const pipW = 6;
+    const pipH = 3;
+    const gap = 3;
+    const totalW = totalPips * pipW + (totalPips - 1) * gap;
+    const startX = ast.x - totalW * 0.5;
+    const pipY = ast.y + ast.radius + 7;
+
+    ctx.save();
+    for (let i = 0; i < totalPips; i += 1) {
+      const px = startX + i * (pipW + gap);
+      ctx.fillStyle =
+        i < filledPips ? rgba(PALETTE.rose, 0.92) : rgba(PALETTE.slate, 0.28);
+      ctx.fillRect(px, pipY, pipW, pipH);
+    }
+    ctx.restore();
+  }
 }
 
 function drawDrone(
@@ -821,6 +865,104 @@ function drawDrone(
   }
 }
 
+function drawCavern(
+  ctx: CanvasRenderingContext2D,
+  cavern: CavernProfile,
+  camX: number,
+  viewW: number
+): void {
+  const segCount = cavern.ceiling.length - 1;
+  if (segCount < 1) return;
+
+  const startIdx = Math.max(0, Math.floor((camX - 120) / cavern.segmentWidth));
+  const endIdx = Math.min(segCount, Math.ceil((camX + viewW + 120) / cavern.segmentWidth));
+  if (endIdx <= startIdx) return;
+
+  const xAt = (i: number) => Math.min(cavern.worldWidth, i * cavern.segmentWidth);
+
+  ctx.save();
+  ctx.lineJoin = 'round';
+
+  // Ceiling rock mass
+  ctx.beginPath();
+  ctx.moveTo(xAt(startIdx), -80);
+  for (let i = startIdx; i <= endIdx; i += 1) {
+    ctx.lineTo(xAt(i), cavern.ceiling[i]);
+  }
+  ctx.lineTo(xAt(endIdx), -80);
+  ctx.closePath();
+  ctx.fillStyle = rgba('14, 21, 30', 0.94);
+  ctx.fill();
+
+  // Floor rock mass
+  ctx.beginPath();
+  ctx.moveTo(xAt(startIdx), cavern.worldHeight + 80);
+  for (let i = startIdx; i <= endIdx; i += 1) {
+    ctx.lineTo(xAt(i), cavern.floor[i]);
+  }
+  ctx.lineTo(xAt(endIdx), cavern.worldHeight + 80);
+  ctx.closePath();
+  ctx.fillStyle = rgba('14, 21, 30', 0.94);
+  ctx.fill();
+
+  // Subtle recessed strata contour lines inside rock walls
+  ctx.strokeStyle = rgba(PALETTE.slate, 0.14);
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  for (let i = startIdx; i <= endIdx; i += 1) {
+    const x = xAt(i);
+    if (i === startIdx) ctx.moveTo(x, cavern.ceiling[i] - 26);
+    else ctx.lineTo(x, cavern.ceiling[i] - 26);
+  }
+  ctx.stroke();
+
+  ctx.beginPath();
+  for (let i = startIdx; i <= endIdx; i += 1) {
+    const x = xAt(i);
+    if (i === startIdx) ctx.moveTo(x, cavern.floor[i] + 26);
+    else ctx.lineTo(x, cavern.floor[i] + 26);
+  }
+  ctx.stroke();
+
+  // Soft outer glow ridge along ceiling and floor edges
+  const strokeRidges = (stroke: string, width: number) => {
+    ctx.strokeStyle = stroke;
+    ctx.lineWidth = width;
+    ctx.beginPath();
+    for (let i = startIdx; i <= endIdx; i += 1) {
+      const x = xAt(i);
+      if (i === startIdx) ctx.moveTo(x, cavern.ceiling[i]);
+      else ctx.lineTo(x, cavern.ceiling[i]);
+    }
+    ctx.stroke();
+
+    ctx.beginPath();
+    for (let i = startIdx; i <= endIdx; i += 1) {
+      const x = xAt(i);
+      if (i === startIdx) ctx.moveTo(x, cavern.floor[i]);
+      else ctx.lineTo(x, cavern.floor[i]);
+    }
+    ctx.stroke();
+  };
+
+  strokeRidges(rgba(PALETTE.amber, 0.16), 5);
+  strokeRidges(rgba(PALETTE.slateLight, 0.72), 1.6);
+
+  // Delicate vertical end-wall markers so horizontal world edges read clearly
+  ctx.strokeStyle = rgba(PALETTE.amber, 0.35);
+  ctx.lineWidth = 1.5;
+  ctx.setLineDash([6, 6]);
+  ctx.beginPath();
+  ctx.moveTo(2, cavern.ceiling[0]);
+  ctx.lineTo(2, cavern.floor[0]);
+  ctx.moveTo(cavern.worldWidth - 2, cavern.ceiling[segCount]);
+  ctx.lineTo(cavern.worldWidth - 2, cavern.floor[segCount]);
+  ctx.stroke();
+  ctx.setLineDash([]);
+
+  ctx.restore();
+}
+
 function renderSkirmish(
   ctx: CanvasRenderingContext2D,
   state: SkirmishState,
@@ -828,12 +970,21 @@ function renderSkirmish(
   enableParallax: boolean
 ): void {
   ctx.clearRect(0, 0, state.width, state.height);
-  drawMarginMarks(ctx, state.width, state.height);
+  const camX = enableParallax && state.fullscreenPlay ? state.camera.x : 0;
+  const camY = enableParallax && state.fullscreenPlay ? state.camera.y : 0;
+  drawMarginMarks(ctx, state.width, state.height, camX, camY);
   drawStars(ctx, state, scrollY, enableParallax);
   if (!state.fullscreenPlay) {
     drawAmbientEvent(ctx, state.exploration.ambientEvent);
     drawRadarRipples(ctx, state.exploration.ripples);
     drawScanBeam(ctx, state.exploration.scanBeam);
+  }
+  if (state.fullscreenPlay) {
+    ctx.save();
+    ctx.translate(-state.camera.x, -state.camera.y);
+  }
+  if (state.fullscreenPlay && state.cavern) {
+    drawCavern(ctx, state.cavern, state.camera.x, state.width);
   }
   for (const ast of state.asteroids) {
     drawAsteroid(ctx, ast, state.fullscreenPlay);
@@ -846,6 +997,9 @@ function renderSkirmish(
     drawDrone(ctx, drone, state.player, state.time);
   }
   drawPlayerShip(ctx, state.player, state.time);
+  if (state.fullscreenPlay) {
+    ctx.restore();
+  }
 }
 
 export function SkirmishCanvas({
@@ -853,6 +1007,7 @@ export function SkirmishCanvas({
   pilotMode,
   onPilotModeChange,
   playMode = false,
+  activeConfig = STANDARD_MODE_CONFIG,
   initialBestScore = 0,
   selectedLevel = 1,
   levelRequest = null,
@@ -886,6 +1041,9 @@ export function SkirmishCanvas({
   const playModeRef = useRef<boolean>(playMode);
   const hapticsEnabledRef = useRef<boolean>(hapticsEnabled);
   const initialBestScoreRef = useRef<number>(initialBestScore);
+  initialBestScoreRef.current = initialBestScore;
+  const activeConfigRef = useRef<GameConfig>(activeConfig);
+  activeConfigRef.current = activeConfig;
   const selectedLevelRef = useRef<number>(selectedLevel);
   selectedLevelRef.current = selectedLevel;
   const lastLevelNonceRef = useRef<number>(-1);
@@ -974,7 +1132,13 @@ export function SkirmishCanvas({
     if (!sim) return;
 
     if (playMode && !wasPlayMode) {
-      startPlaySession(sim, initialBestScoreRef.current, Math.random, selectedLevelRef.current);
+      startPlaySession(
+        sim,
+        initialBestScoreRef.current,
+        Math.random,
+        selectedLevelRef.current,
+        activeConfigRef.current
+      );
       lastReportedModeRef.current = 'manual';
       const bannerText = sim.waveBannerTimer > 0 ? sim.waveBannerText : '';
       const bannerSubtext = sim.waveBannerTimer > 0 ? sim.waveBannerSubtext : '';
@@ -1272,8 +1436,10 @@ export function SkirmishCanvas({
 
           stepSkirmishState(sim, dt, Math.random, combinedInput, stepEvents, explorationContext);
           if (shipScreenPosRef) {
-            shipScreenPosRef.current.x = sim.player.x;
-            shipScreenPosRef.current.y = sim.player.y;
+            const offsetX = sim.fullscreenPlay ? sim.camera.x : 0;
+            const offsetY = sim.fullscreenPlay ? sim.camera.y : 0;
+            shipScreenPosRef.current.x = sim.player.x - offsetX;
+            shipScreenPosRef.current.y = sim.player.y - offsetY;
           }
           if (playModeRef.current || reducedMotionRef.current) {
             clearScanIlluminationElement(activeScanDomRef.current.element);
