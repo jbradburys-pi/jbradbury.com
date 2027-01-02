@@ -8,6 +8,7 @@ import { Hero } from './components/Hero';
 import { LocalAppsSection } from './components/LocalAppsSection';
 import { ManageAppsModal } from './components/ManageAppsModal';
 import { MobileControlsOverlay } from './components/MobileControlsOverlay';
+import { loadLocalApps, type LocalAppEntry } from './utils/localApps';
 import {
   SkirmishCanvas,
   type ArcadeHudStats,
@@ -239,6 +240,17 @@ function loadInitialAutoFire(): boolean {
 
 export default function App() {
   const [apps, setApps] = useState<PortfolioApp[]>(loadInitialApps);
+  const [localApps, setLocalApps] = useState<LocalAppEntry[]>([]);
+
+  useEffect(() => {
+    let active = true;
+    void loadLocalApps().then((entries) => {
+      if (active) setLocalApps(entries);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
   const [fxEnabled, setFxEnabled] = useState<boolean>(loadInitialFxEnabled);
   const [sfxEnabled, setSfxEnabled] = useState<boolean>(loadInitialSfxEnabled);
   const [sfxVolume, setSfxVolume] = useState<number>(loadInitialSfxVolume);
@@ -1236,6 +1248,7 @@ export default function App() {
           onToggleMusic={handleToggleMusic}
           onMusicVolumeChange={handleMusicVolumeChange}
           onSelectTrack={handleSelectTrack}
+          showLocalApps={localApps.length > 0}
         />
 
         <main className="relative z-10 flex-1">
@@ -1247,7 +1260,7 @@ export default function App() {
             viewfinderRef={heroViewfinderRef}
           />
           <SpotlightSection apps={spotlightApps} onSelectApp={handleSelectApp} />
-          <LocalAppsSection />
+          <LocalAppsSection apps={localApps} />
           <AppsSection
             allApps={apps}
             filteredApps={filteredApps}

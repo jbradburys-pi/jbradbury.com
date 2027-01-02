@@ -7,31 +7,37 @@ import {
 } from '../utils/localApps';
 
 export interface LocalAppsSectionProps {
+  apps?: LocalAppEntry[];
   manifestUrl?: string;
 }
 
 export function LocalAppsSection({
+  apps: controlledApps,
   manifestUrl = LOCAL_APPS_MANIFEST_URL,
 }: LocalAppsSectionProps) {
-  const [apps, setApps] = useState<LocalAppEntry[]>([]);
+  const [fetchedApps, setFetchedApps] = useState<LocalAppEntry[]>([]);
   const [loaded, setLoaded] = useState(false);
 
   useEffect(() => {
+    if (controlledApps !== undefined) return;
     let active = true;
 
     void loadLocalApps(manifestUrl).then((entries) => {
       if (!active) return;
-      setApps(entries);
+      setFetchedApps(entries);
       setLoaded(true);
     });
 
     return () => {
       active = false;
     };
-  }, [manifestUrl]);
+  }, [controlledApps, manifestUrl]);
+
+  const apps = controlledApps ?? fetchedApps;
+  const isReady = controlledApps !== undefined || loaded;
 
   // Hide gracefully while loading, when empty, or if the manifest cannot be fetched.
-  if (!loaded || apps.length === 0) {
+  if (!isReady || apps.length === 0) {
     return null;
   }
 

@@ -26,10 +26,12 @@ interface HeaderProps {
   onToggleMusic: () => void;
   onMusicVolumeChange: (volume: number) => void;
   onSelectTrack: (trackId: string) => void;
+  showLocalApps?: boolean;
 }
 
-const NAV_LINKS = [
+const BASE_NAV_LINKS = [
   { href: '#spotlight', label: 'Spotlight' },
+  { href: '#local-apps', label: 'Local Apps' },
   { href: '#catalog', label: 'The Workbench' },
   { href: '#ai-section', label: 'AI' },
 ];
@@ -56,9 +58,13 @@ export function Header({
   onToggleMusic,
   onMusicVolumeChange,
   onSelectTrack,
+  showLocalApps = true,
 }: HeaderProps) {
   const [menuOpen, setMenuOpen] = useState(false);
   const [popoverOpen, setPopoverOpen] = useState(false);
+  const navLinks = showLocalApps
+    ? BASE_NAV_LINKS
+    : BASE_NAV_LINKS.filter((link) => link.href !== '#local-apps');
   const popoverContainerRef = useRef<HTMLDivElement | null>(null);
   const popoverTriggerRef = useRef<HTMLButtonElement | null>(null);
   const isManual = pilotMode === 'manual';
@@ -114,7 +120,7 @@ export function Header({
           aria-label="Primary"
           className="hidden md:flex items-center gap-6 lg:gap-8 text-sm font-medium text-[#9BB0C5]"
         >
-          {NAV_LINKS.map((link) => (
+          {navLinks.map((link) => (
             <a
               key={link.href}
               href={link.href}
@@ -445,7 +451,7 @@ export function Header({
               Play Skirmish
             </button>
 
-            {NAV_LINKS.map((link) => (
+            {navLinks.map((link) => (
               <a
                 key={link.href}
                 href={link.href}
