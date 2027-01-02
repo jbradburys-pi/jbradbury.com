@@ -1,0 +1,110 @@
+@import "tailwindcss";
+
+@layer base {
+  :root {
+    --font-pixel: 'Press Start 2P', monospace;
+    --font-arcade: 'Chakra Petch', system-ui, sans-serif;
+  }
+
+  html,
+  body,
+  #root {
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    padding: 0;
+    overflow: hidden;
+    background-color: #0b0d14;
+    color: #f4f1ea;
+    font-family: var(--font-arcade);
+    -webkit-font-smoothing: antialiased;
+    user-select: none;
+    touch-action: none;
+  }
+}
+
+.font-pixel {
+  font-family: var(--font-pixel);
+}
+
+.font-arcade {
+  font-family: var(--font-arcade);
+}
+
+.pixelated {
+  image-rendering: -moz-crisp-edges;
+  image-rendering: -webkit-optimize-contrast;
+  image-rendering: crisp-edges;
+  image-rendering: pixelated;
+}
+
+.crt-scanlines {
+  background:
+    repeating-linear-gradient(
+      0deg,
+      rgba(0, 0, 0, 0.11) 0px,
+      rgba(0, 0, 0, 0.11) 1px,
+      transparent 1px,
+      transparent 3px
+    );
+}
+
+.crt-vignette {
+  background: radial-gradient(
+    ellipse at center,
+    rgba(0, 0, 0, 0) 64%,
+    rgba(0, 0, 0, 0.3) 100%
+  );
+}
+
+.pixel-shadow {
+  text-shadow: 3px 3px 0 #1b1021, -1px -1px 0 #1b1021, 1px -1px 0 #1b1021, -1px 1px 0 #1b1021;
+}
+
+.pixel-shadow-sm {
+  text-shadow: 2px 2px 0 #120c18;
+}
+
+.pixel-btn {
+  box-shadow: 0 4px 0 #5b210e, inset 0 2px 0 rgba(255, 255, 255, 0.35);
+  transition: transform 80ms ease, box-shadow 80ms ease, background-color 120ms ease;
+}
+
+.pixel-btn:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 5px 0 #5b210e, inset 0 2px 0 rgba(255, 255, 255, 0.45);
+}
+
+.pixel-btn:active {
+  transform: translateY(3px);
+  box-shadow: 0 1px 0 #5b210e, inset 0 1px 0 rgba(255, 255, 255, 0.2);
+}
+
+.pixel-btn-secondary {
+  box-shadow: 0 3px 0 #151924, inset 0 1px 0 rgba(255, 255, 255, 0.16);
+  transition: transform 80ms ease, box-shadow 80ms ease, background-color 120ms ease;
+}
+
+.pixel-btn-secondary:hover {
+  transform: translateY(-1px);
+}
+
+.pixel-btn-secondary:active {
+  transform: translateY(2px);
+  box-shadow: 0 1px 0 #151924;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-blink {
+    animation: none !important;
+  }
+}
+
+@keyframes pixel-blink {
+  0%, 49% { opacity: 1; }
+  50%, 100% { opacity: 0.2; }
+}
+
+.animate-blink {
+  animation: pixel-blink 1.1s steps(1) infinite;
+}

@@ -1,0 +1,8 @@
+{
+  "name": "Remix MACH ONE: Carrier Strike",
+  "description": "An 8-bit Top Gun style arcade flight shooter featuring retro pixel graphics, lock-on missiles, carrier landings, and a procedural chiptune soundtrack.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
